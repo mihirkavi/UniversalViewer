@@ -1,0 +1,45 @@
+{
+  "name": "universal-viewer",
+  "displayName": "Universal Viewer",
+  "description": "Opens any file in VS Code by what it contains, read-only, with a hex view for everything else. macOS only.",
+  "version": "0.1.0",
+  "publisher": "mihirkavishwar",
+  "private": true,
+  "license": "UNLICENSED",
+  "repository": { "type": "git", "url": "https://github.com/mihirkavi/UniversalViewer.git" },
+  "engines": { "vscode": "^1.90.0" },
+  "os": ["darwin"],
+  "categories": ["Other"],
+  "main": "./extension.js",
+  "capabilities": { "untrustedWorkspaces": { "supported": true } },
+  "contributes": {
+    "commands": [
+      { "command": "universalViewer.open", "title": "Open with Universal Viewer", "category": "Universal Viewer" },
+      { "command": "universalViewer.openInApp", "title": "Open in Universal Viewer App", "category": "Universal Viewer" }
+    ],
+    "menus": {
+      "explorer/context": [
+        { "command": "universalViewer.open", "when": "!explorerResourceIsFolder && resourceScheme == file", "group": "navigation@40" },
+        { "command": "universalViewer.openInApp", "when": "resourceScheme == file", "group": "navigation@41" }
+      ]
+    },
+    "customEditors": [
+      {
+        "viewType": "universalViewer.view",
+        "displayName": "Universal Viewer",
+        "priority": "default",
+        "selector": [
+          { "filenamePattern": "*.{pdf,epub,usdz,bin,dat,exe,dll,dylib,so,o,obj,a,class,wasm,pyc}" },
+          { "filenamePattern": "*.{gz,tgz,tar,bz2,xz,zst,7z,rar,dmg,iso,pkg}" },
+          { "filenamePattern": "*.{mkv,avi,ogv,cr2,cr3,nef,arw,dng,psd,icns,jxl}" }
+        ]
+      },
+      {
+        "viewType": "universalViewer.any",
+        "displayName": "Universal Viewer (any file)",
+        "priority": "option",
+        "selector": [{ "filenamePattern": "*" }]
+      }
+    ]
+  }
+}

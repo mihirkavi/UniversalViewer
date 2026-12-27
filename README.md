@@ -2,7 +2,7 @@
 
 A small, fast, read-only Mac app that opens any file or folder. It identifies files by their contents, not just their names, and falls back to a hex view, so every readable file shows something.
 
-**Status:** 0.1.0, first working version. Runs on this Mac (macOS 14 or newer); not signed for distribution. The spec comes from Mihir's description and has not yet been checked against the original idea in Manifest.
+**Status:** 0.1.0, first working version. App and VS Code extension run on this Mac (macOS 14 or newer); not signed for distribution. The spec comes from Mihir's description and has not yet been checked against the original idea in Manifest.
 
 ## What it shows
 
@@ -30,6 +30,8 @@ IANA media types, WHATWG MIME Sniffing signatures and text rule, Unicode byte or
 ```sh
 swift test
 scripts/build_app.sh                    # makes build/Universal Viewer.app
+scripts/build_extension.sh              # makes build/universal-viewer.vsix
+scripts/test_extension.sh               # tests it in a temporary VS Code
 .build/debug/uview FILE...              # prints each file's real type as JSON
 .build/debug/UniversalViewer --render FILE OUT.png   # draws one file for checking
 ```
@@ -39,6 +41,7 @@ scripts/build_app.sh                    # makes build/Universal Viewer.app
 - `Sources/ViewerCore`: identification and parsers, no interface code
 - `Sources/UniversalViewer`: the Mac app
 - `Sources/uview`: command-line tool
+- `vscode`: the VS Code extension (see its README)
 - `App`: Info.plist and sandbox permissions
 - `Tests`, `scripts`
 

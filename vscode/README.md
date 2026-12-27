@@ -1,0 +1,11 @@
+# Universal Viewer for VS Code
+
+Opens any file by what it contains, read-only. macOS on Apple silicon. Private, not on the Marketplace.
+
+- Text, tables and common images open in VS Code's own editors.
+- Office files, media, fonts, ZIP and SQLite go to the Mac File Viewers extension, when it is installed.
+- Everything else, including PDF, shows its real type, a hex view at any size and a button to open it in the Universal Viewer app.
+
+Right-click a file for **Open with Universal Viewer**, or a file or folder for **Open in Universal Viewer App**.
+
+`bin/uview` is built from this repository by `scripts/build_extension.sh`. `scripts/test_extension.sh` tests in a separate, temporary VS Code.

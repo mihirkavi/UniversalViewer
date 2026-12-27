@@ -1,0 +1,47 @@
+// Runs inside a separate, throwaway VS Code started by scripts/test_extension.sh.
+const vscode = require('vscode');
+const fs = require('fs'), os = require('os'), path = require('path'), assert = require('assert');
+const wait = ms => new Promise(r => setTimeout(r, ms));
+
+exports.run = async () => {
+  const lines = [];
+  try {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'uv-ext-'));
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+    const cases = [ // name, contents, command, expected editor
+      ['a.bin', Buffer.from([0, 1, 2, 255]), 'vscode.open', 'universalViewer.view'],
+      ['a.pdf', '%PDF-1.4\n', 'vscode.open', 'universalViewer.view'],
+      ['notes.dat', 'plain words\n', 'vscode.open', 'text'],
+      ['a.txt', 'hello\n', 'vscode.open', 'text'],
+      ['a.txt', 'hello\n', 'universalViewer.open', 'text'],
+      ['pic.png', png, 'universalViewer.open', 'imagePreview.previewEditor'],
+      ['wrong.zip', png, 'universalViewer.open', 'universalViewer.any'],
+      ['a.zip', Buffer.concat([Buffer.from([0x50, 0x4b, 5, 6]), Buffer.alloc(18)]), 'universalViewer.open', 'fileViewers.preview'],
+    ];
+    for (const [name, body, command, expected] of cases) {
+      const file = path.join(dir, name);
+      fs.writeFileSync(file, body);
+      await vscode.commands.executeCommand('workbench.action.closeAllEditors');
+      await vscode.commands.executeCommand(command, vscode.Uri.file(file));
+      let got, count;
+      for (let i = 0; i < 40; i++) {
+        await wait(100);
+        const tabs = vscode.window.tabGroups.all.flatMap(g => g.tabs), input = tabs[0]?.input;
+        count = tabs.length;
+        got = input instanceof vscode.TabInputText ? 'text' : input?.viewType;
+        if (got === expected && count === 1 && i > 4) break;
+      }
+      lines.push(`${got === expected && count === 1 ? 'ok  ' : 'FAIL'} ${command} ${name}: ${got}, ${count} tab(s)`);
+    }
+    const api = require('../extension.js')._test;
+    const big = path.join(dir, 'big.bin');
+    fs.writeFileSync(big, 'x'); fs.truncateSync(big, 3 * 2 ** 30);
+    const end = await api.readPage(big, 2 ** 40);
+    assert.equal(end.start, end.last); assert.equal(end.last + api.PAGE, 3 * 2 ** 30);
+    assert.equal((await api.readPage(big, -5)).start, 0);
+    assert.ok(api.hexRows(Buffer.from('Hi'), 16).startsWith('00000010  48 69'));
+    lines.push('ok   paging in a 3 GB file');
+  } catch (error) { lines.push('FAIL ' + error.stack); }
+  fs.writeFileSync(process.env.UV_RESULT, lines.join('\n') + '\n');
+  if (lines.some(l => l.startsWith('FAIL'))) throw new Error('tests failed');
+};
