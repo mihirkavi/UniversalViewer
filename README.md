@@ -9,7 +9,21 @@ A small, fast, read-only Mac app that opens any file or folder. It identifies fi
 
 Both use the same core, so a person and an agent get the same answer.
 
-**Status:** 0.3.0, early. App and VS Code extension run on this Mac (macOS 14 or newer); not signed for distribution. The spec comes from Mihir's description and has not yet been checked against the original idea in Manifest.
+**Status:** 0.3.0, early. App and VS Code extension run on this Mac (macOS 14 or newer); not signed for distribution. Compared with the original idea in Manifest on 2026-12-27; see "Where this is going".
+
+## Where this is going
+
+The original idea is larger than a viewer: **the same information, shown in whatever form a person or agent wants, with no file conversion.**
+
+| Part of the idea | Now |
+|---|---|
+| Open any file without its own software | Working for common formats; hex for the rest |
+| Fast, agent-friendly retrieval | Working |
+| Same content in different views (document, table, tree, JSON) | Not built. Only Auto, Text, Hex and Quick Look |
+| Say what a view leaves out | Partly: cut-off text and wrong file names are flagged |
+| Search by meaning, and links between related files | Not built. Name search, plus Spotlight for words inside files |
+| Readable MD or CSV map of a folder | Not built |
+| Permissions and encryption for a file or part of one | Not built |
 
 ## For agents
 

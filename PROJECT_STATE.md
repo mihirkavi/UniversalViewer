@@ -7,4 +7,4 @@
 **0.3.0:** scans, Pages, Numbers and Keynote text, code colours (light and dark) and PDF pages in VS Code all seen working, on made-up files only.
 **Not verified:** playback, PowerPoint, iWork, EPUB, 3D, drag and drop, find, VoiceOver, memory use.
 **Known:** HTML is blank in Quick Look.
-**Next:** task 1 in `TASKS.md`.
+**Next:** task 1 in `TASKS.md`, same content in any view.
