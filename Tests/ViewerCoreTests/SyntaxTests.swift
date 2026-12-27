@@ -13,7 +13,7 @@ private func kinds(_ name: String, _ text: String) -> [String] {
     #expect(kinds("a.py", "def f(): '''x\ny''' # it's") == ["keyword:def", "string:'''x\ny'''", "comment:# it's"])
     #expect(kinds("a.rs", "fn f<'a>(x)") == ["keyword:fn"])
     #expect(kinds("a.sql", "SELECT 1 -- x") == ["keyword:SELECT", "number:1", "comment:-- x"])
-    #expect(kinds("a.json", "{\"k\": true}") == ["string:\"k\"", "keyword:true"])
+    #expect(kinds("a.json", "{\"k\": true}") == ["name:\"k\"", "keyword:true"])
     #expect(kinds("a.html", "<a href=\"x\">it's</a><!-- c -->") == ["keyword:<a", "name:href", "string:\"x\"", "keyword:</a", "comment:<!-- c -->"])
     #expect(kinds("a.yml", "u: http://x.y/#z") == [])
     #expect(SyntaxScanner(fileName: "a.txt") == nil)

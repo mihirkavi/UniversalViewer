@@ -14,10 +14,10 @@ public struct SyntaxScanner: Sendable {
 
     private let line: [[UInt16]], block: (open: [UInt16], close: [UInt16])?
     private let quotes: [UInt16], multiline: [UInt16], triple: Bool
-    private let keywords: Set<String>, isMarkup: Bool, ignoresCase: Bool
+    private let keywords: Set<String>, isMarkup: Bool, ignoresCase: Bool, hasKeys: Bool
 
     private init(line: [String] = [], block: (String, String)? = nil, quotes: String = "\"'", multiline: String = "", triple: Bool = false,
-                 keywords: String = "", markup: Bool = false, ignoresCase: Bool = false) {
+                 keywords: String = "", markup: Bool = false, ignoresCase: Bool = false, keys: Bool = false) {
         self.line = line.map { Array($0.utf16) }
         self.block = block.map { (Array($0.0.utf16), Array($0.1.utf16)) }
         self.quotes = Array(quotes.utf16)
@@ -26,6 +26,7 @@ public struct SyntaxScanner: Sendable {
         self.keywords = Set(keywords.split(separator: " ").map(String.init))
         isMarkup = markup
         self.ignoresCase = ignoresCase
+        hasKeys = keys
     }
 
     public init?(fileName: String) {
@@ -46,7 +47,7 @@ public struct SyntaxScanner: Sendable {
                 add all alter and as asc begin between by cascade case check column commit constraint create cross default delete desc distinct drop else end exists false foreign from full function grant group having if in index inner insert into is join key left like limit not null offset on or order outer primary references returning right rollback select set table then true union unique update using values view when where with
                 """, ignoresCase: true)
         case "lua", "hs": self.init(line: ["--"], keywords: "and break do else elseif end false for function if in local nil not or repeat return then true until while where let of data type module import")
-        case "json", "ipynb", "webmanifest": self.init(quotes: "\"", keywords: "true false null")
+        case "json", "ipynb", "webmanifest": self.init(quotes: "\"", keywords: "true false null", keys: true)
         case "html", "htm", "xhtml", "xml", "plist", "svg", "vue", "xsd", "xsl", "entitlements": self.init(block: ("<!--", "-->"), markup: true)
         default:
             guard ["makefile", "dockerfile", "gemfile", "rakefile"].contains(name) else { return nil }
@@ -96,7 +97,11 @@ public struct SyntaxScanner: Sendable {
                 var j = i + 1
                 while j < n, s[j] != c, spans || s[j] != newline { j += s[j] == backslash && !isMarkup ? 2 : 1 }
                 // An unclosed quote is an apostrophe, or a Rust lifetime.
-                if j < n, s[j] == c { add(i, j + 1, .string) } else { i += 1 }
+                if j < n, s[j] == c {
+                    var after = j + 1
+                    if hasKeys { while after < n, s[after] == 32 || s[after] == 9 { after += 1 } }
+                    add(i, j + 1, hasKeys && after < n && s[after] == 58 ? .name : .string)
+                } else { i += 1 }
                 continue
             }
             if isMarkup {

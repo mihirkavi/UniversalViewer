@@ -9,7 +9,7 @@ A small, fast, read-only Mac app that opens any file or folder. It identifies fi
 
 Both use the same core, so a person and an agent get the same answer.
 
-**Status:** 0.3.0, early. App and VS Code extension run on this Mac (macOS 14 or newer); not signed for distribution. Compared with the original idea in Manifest on 2026-12-27; see "Where this is going".
+**Status:** 0.4.0, early. App and VS Code extension run on this Mac (macOS 14 or newer); not signed for distribution. Compared with the original idea in Manifest on 2026-12-27; see "Where this is going".
 
 ## Where this is going
 
@@ -45,6 +45,7 @@ Thumbnail gallery, folder sidebar, ⌘K to find a file as you type, back and for
 | Files | How |
 |---|---|
 | Folders | Thumbnail gallery and sidebar tree |
+| Markdown | Drawn as a page in the same look as the VS Code preview theme. Text shows the source. Over 512 KB opens as text. Pictures show as their description. |
 | Text, code, JSON, XML, HTML source | Text view with find, and colours for code up to 512 KB. First 4 MB of larger files |
 | CSV, TSV | Table. Up to 4 MB or 50,000 rows |
 | Images, camera RAW, SVG | ImageIO, decoded at up to 4,096 px; SVG through AppKit |

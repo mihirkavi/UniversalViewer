@@ -14,6 +14,8 @@ exports.run = async () => {
       ['notes.dat', 'plain words\n', 'vscode.open', 'text'],
       ['a.txt', 'hello\n', 'vscode.open', 'text'],
       ['a.txt', 'hello\n', 'universalViewer.open', 'text'],
+      ['a.md', '# Title\n', 'universalViewer.open', 'vscode.markdown.preview.editor'],
+      ['a.csv', 'a,b\n1,2\n', 'universalViewer.open', 'fileViewers.option'],
       ['pic.png', png, 'universalViewer.open', 'imagePreview.previewEditor'],
       ['wrong.zip', png, 'universalViewer.open', 'universalViewer.any'],
       ['a.zip', Buffer.concat([Buffer.from([0x50, 0x4b, 5, 6]), Buffer.alloc(18)]), 'universalViewer.open', 'fileViewers.preview'],

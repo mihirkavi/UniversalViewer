@@ -57,7 +57,7 @@ final class MCPServer {
                     let known = ["2024-11-05", "2025-03-26", "2025-06-18"], asked = params["protocolVersion"] as? String ?? ""
                     send(["id": id, "result": [
                         "protocolVersion": known.contains(asked) ? asked : known.last!, "capabilities": ["tools": [String: Any]()],
-                        "serverInfo": ["name": "universal-viewer", "title": "Universal Viewer", "version": "0.3.0"],
+                        "serverInfo": ["name": "universal-viewer", "title": "Universal Viewer", "version": "0.4.0"],
                         "instructions": "Fast, read-only access to files on this Mac. Use find_files, then read_file. Use show_file when the person wants to look at something."]])
                 case "ping": send(["id": id, "result": [String: Any]()])
                 case "tools/list": send(["id": id, "result": ["tools": Self.tools]])

@@ -10,7 +10,7 @@ The first four come from the original idea in Manifest.
 6. SQLite table viewer. Done when tables open read-only and page through rows.
 7. TAR and gzip contents list.
 8. Page through text beyond 4 MB.
-9. Safe rendered view for HTML and Markdown, with remote content blocked.
+9. Safe rendered view for HTML, with remote content blocked. (Markdown is done.)
 10. Keyboard and VoiceOver check against WCAG 2.2.
 11. Measure app launch time and scrolling, and set budgets.
 12. App icon; Developer ID signing and notarization if it will be shared.
@@ -18,3 +18,5 @@ The first four come from the original idea in Manifest.
 14. Try real scans: photos of paper, handwriting, sideways pages, other languages.
 15. Try older iWork files (before 2014 they had another format), long Numbers sheets, dates and formatted cells.
 16. Select and search text in PDFs inside VS Code.
+17. Spreadsheets in VS Code in the table look, instead of the plain Quick Look page.
+18. Pictures inside Markdown files.

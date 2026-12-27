@@ -2,12 +2,14 @@
 // viewer VS Code has for it. Anything without one gets a paged hex view. It never writes to a file.
 const vscode = require('vscode');
 const fs = require('fs/promises');
+const { readFileSync } = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { execFile } = require('child_process');
 
 const APP_ID = 'com.mihirkavishwar.universalviewer';
 const PAGE = 16 * 1024;
+const LOOK = readFileSync(path.join(__dirname, 'look.css'), 'utf8');
 const MAC_VIEWER = 'mihirkavishwar.file-viewers';
 const BUILT_IN_IMAGES = new Set(['.png', '.jpg', '.jpeg', '.jpe', '.gif', '.bmp', '.ico', '.webp', '.avif']);
 
@@ -36,6 +38,8 @@ function macViewerHandles(file) {
 /** The VS Code editor to hand over to, or null to show the file here. */
 function editorFor(identity, file) {
   const ending = path.extname(file).toLowerCase();
+  if (identity.mediaType === 'text/markdown') return 'vscode.markdown.preview.editor';
+  if (identity.kind === 'table' && vscode.extensions.getExtension(MAC_VIEWER)) return 'fileViewers.option';
   if (identity.kind === 'text' || identity.kind === 'table') return 'default';
   if (identity.nameMismatch) return null; // other viewers trust the name, which is wrong
   if (identity.kind === 'image' && BUILT_IN_IMAGES.has(ending)) return 'imagePreview.previewEditor';
@@ -68,26 +72,23 @@ async function readPage(file, offset) {
 
 const escape = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 
-function page(webview, identity) {
+function page(webview, identity, name) {
   const nonce = crypto.randomBytes(16).toString('hex');
   const warning = identity.nameMismatch ? '<p role="alert">⚠︎ The file name says a different type.</p>' : '';
   return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Universal Viewer</title>
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'">
 <style nonce="${nonce}">
-body{font-family:var(--vscode-font-family);color:var(--vscode-foreground);padding:0 16px 24px}
-header{position:sticky;top:0;background:var(--vscode-editor-background);padding:12px 0;border-bottom:1px solid var(--vscode-panel-border)}
-h1{font-size:1.1em;margin:0 0 4px}p{margin:0 0 8px;color:var(--vscode-descriptionForeground)}
-nav{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
-button{color:var(--vscode-button-foreground);background:var(--vscode-button-background);border:0;padding:4px 10px;border-radius:3px;cursor:pointer}
-button.quiet{color:var(--vscode-button-secondaryForeground);background:var(--vscode-button-secondaryBackground)}
-button:disabled{opacity:.5;cursor:default}
-input{width:9em;color:var(--vscode-input-foreground);background:var(--vscode-input-background);border:1px solid var(--vscode-input-border,transparent);padding:3px 6px}
-pre{font-family:var(--vscode-editor-font-family);font-size:var(--vscode-editor-font-size);line-height:1.5;overflow-x:auto}
-</style></head><body><header><h1>${escape(identity.typeName)}</h1>
-<p>${escape(identity.mediaType)} · ${identity.size.toLocaleString('en-US')} bytes · <span id="at"></span></p>${warning}
-<nav><button id="app">Open in Universal Viewer App</button>
-<button class="quiet" id="prev">Previous</button><button class="quiet" id="next">Next</button>
-<label>Go to offset (hex) <input id="go" spellcheck="false"></label></nav></header><pre id="hex" tabindex="0"></pre>
+${LOOK}
+main{max-width:860px;margin:0 auto;padding:48px 32px 96px}
+h1{font-size:34px;line-height:1.1;font-weight:700;letter-spacing:-.03em;margin:0 0 10px;overflow-wrap:anywhere}
+p{margin:0 0 20px;color:var(--quiet)}
+nav{position:sticky;top:0;display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:14px 0;background:var(--bg);border-top:2px solid var(--heavy)}
+label{color:var(--quiet);font-size:13px;margin-left:auto}input{width:8em;margin-left:6px;font-family:var(--mono)}
+pre{font:13px/1.65 var(--mono);letter-spacing:0;background:var(--surface);border-radius:14px;padding:20px 24px;margin:8px 0 0;overflow-x:auto}
+</style></head><body><main><h1>${escape(name)}</h1>
+<p>${escape(identity.typeName)} · ${escape(identity.mediaType)} · ${identity.size.toLocaleString('en-US')} bytes · <span id="at"></span></p>${warning}
+<nav><button id="prev">Previous</button><button id="next">Next</button><button id="app">Open in Universal Viewer App</button>
+<label>Go to offset (hex) <input id="go" spellcheck="false"></label></nav><pre id="hex" tabindex="0"></pre></main>
 <script nonce="${nonce}">
 const vs=acquireVsCodeApi(),$=id=>document.getElementById(id);let p={start:0,last:0};
 const ask=offset=>vs.postMessage({type:'page',offset});
@@ -106,13 +107,12 @@ function pdfHtml(sizes, identity) {
   return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>PDF</title>
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'">
 <style nonce="${nonce}">
-body{margin:0;padding:0;font-family:var(--vscode-font-family);color:var(--vscode-foreground)}
-nav{position:sticky;top:0;z-index:1;display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:8px 16px;background:var(--vscode-editor-background);border-bottom:1px solid var(--vscode-panel-border)}
-nav span{color:var(--vscode-descriptionForeground)}nav .push{margin-left:auto}
-button{color:var(--vscode-button-secondaryForeground);background:var(--vscode-button-secondaryBackground);border:0;padding:4px 10px;border-radius:3px;cursor:pointer}
-input{width:4em;color:var(--vscode-input-foreground);background:var(--vscode-input-background);border:1px solid var(--vscode-input-border,transparent);padding:3px 6px}
-main{padding:16px;overflow-x:auto}
-img{display:block;margin:0 auto 16px;background:#fff;box-shadow:0 1px 6px rgba(0,0,0,.35);max-width:none}
+${LOOK}
+body{background:var(--surface)}
+nav{position:sticky;top:0;z-index:1;display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:10px 20px;background:var(--bg);border-bottom:1px solid var(--rule);font-size:13px}
+nav span{color:var(--quiet)}nav .push{margin-left:auto}#go{width:3.2em;margin-left:4px;text-align:center}
+main{padding:28px 16px;overflow-x:auto}
+img{display:block;margin:0 auto 24px;background:#fff;border-radius:4px;box-shadow:0 1px 3px rgba(0,0,0,.12),0 8px 28px rgba(0,0,0,.10);max-width:none}
 </style></head><body><nav aria-label="PDF">
 <label>Page <input id="go" inputmode="numeric" value="1"></label><span>of ${sizes.length.toLocaleString('en-US')} · ${escape(identity.typeName)}</span>
 <button id="out" class="push" aria-label="Zoom out">−</button><span id="zoom" aria-live="polite">Fit</span><button id="in" aria-label="Zoom in">+</button>
@@ -204,7 +204,7 @@ class Provider {
       try { panel.webview.postMessage(await readPage(file, message.offset)); }
       catch (error) { panel.webview.postMessage({ error: error.message, start: 0, last: 0 }); }
     });
-    panel.webview.html = page(panel.webview, identity);
+    panel.webview.html = page(panel.webview, identity, path.basename(file));
   }
 }
 

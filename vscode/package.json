@@ -2,7 +2,7 @@
   "name": "universal-viewer",
   "displayName": "Universal Viewer",
   "description": "Opens any file in VS Code by what it contains, read-only, with a hex view for everything else. macOS only.",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "publisher": "mihirkavishwar",
   "private": true,
   "license": "UNLICENSED",

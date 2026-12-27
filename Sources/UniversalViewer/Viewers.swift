@@ -7,7 +7,7 @@ import ViewerCore
 
 /// What was read from disk, ready to be drawn.
 enum Content: @unchecked Sendable {
-    case folder([FolderItem]), text(DecodedText, [SyntaxToken]), table(DelimitedTable), image(CGImage, width: Int, height: Int)
+    case folder([FolderItem]), text(DecodedText, [SyntaxToken]), document(NSAttributedString, note: String, whole: String?), table(DelimitedTable), image(CGImage, width: Int, height: Int)
     case archive(ZipArchive), hex(HexDump), pdf, media, font, vector, quickLook
 
     static func load(_ url: URL, mode: ViewMode) async throws -> (FileIdentity, Content) {
@@ -22,7 +22,14 @@ enum Content: @unchecked Sendable {
             }
             switch id.kind {
             case .folder, .document: return (id, .quickLook)
-            case .text: return (id, styled(try TextDecoder.read(url), url))
+            case .text:
+                let text = try TextDecoder.read(url)
+                if id.mediaType == "text/markdown", !text.isTruncated {
+                    let opening = MarkdownText.opening(text.string)
+                    guard let drawn = MarkdownText.build(opening ?? text.string) else { return (id, styled(text, url)) }
+                    return (id, .document(drawn.text, note: [text.encodingName, drawn.note].compactMap { $0 }.joined(separator: "  ·  "), whole: opening == nil ? nil : text.string))
+                }
+                return (id, styled(text, url))
             case .table:
                 let text = try TextDecoder.read(url)
                 let tab: Character? = id.mediaType == "text/tab-separated-values" ? "\t" : nil
@@ -66,24 +73,28 @@ func makeView(for content: Content, url: URL, onOpen: @escaping (URL) -> Void) -
         return (items.isEmpty ? messageView("This folder is empty", detail: url.lastPathComponent) : GalleryView(items: items, onOpen: onOpen), note)
     case .text(let text, let tokens):
         return (textView(text.string, tokens: tokens), text.encodingName + (text.isTruncated ? "  ·  Showing the first 4 MB" : ""))
+    case .document(let text, let note, let whole):
+        let view = textView("", attributed: text, isReading: true)
+        if let whole { addRest(of: whole, to: view) }
+        return (view, note)
     case .table(let table):
         let header = table.rows.first ?? []
         let columns = (0..<table.columnCount).map { $0 < header.count ? header[$0] : "" }
         let body = Array(table.rows.dropFirst())
-        let view = GridView(columns: columns, widths: nil, rowCount: body.count) { r, c in
+        let view = GridView(columns: columns, kind: .data, rowCount: body.count) { r, c in
             // Cells are one line high, so show line breaks instead of hiding what follows them.
             c < body[r].count ? body[r][c].split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).joined(separator: " ↵ ") : ""
         }
         return (view, "\(body.count.formatted()) rows" + (table.isTruncated ? " shown, more in the file" : ""))
     case .archive(let zip):
         let size = { (n: UInt64) in ByteCountFormatter.string(fromByteCount: Int64(clamping: n), countStyle: .file) }
-        let view = GridView(columns: ["Name", "Size", "Compressed"], widths: [480, 100, 100], rowCount: zip.entries.count) { r, c in
+        let view = GridView(columns: ["Name", "Size", "Compressed"], kind: .list(widths: [480, 110, 110]), rowCount: zip.entries.count) { r, c in
             let e = zip.entries[r]
             return c == 0 ? e.name + (e.isEncrypted ? "  (encrypted)" : "") : e.isFolder ? "" : size(c == 1 ? e.size : e.compressedSize)
         }
         return (view, "\(zip.entries.count.formatted()) items" + (zip.isTruncated ? " shown, more in the file" : ""))
     case .hex(let dump):
-        let view = GridView(columns: ["Offset", "Hex", "Text"], widths: [130, 400, 150], rowCount: dump.rowCount, monospaced: true) { r, c in
+        let view = GridView(columns: ["Offset", "Hex", "Text"], kind: .bytes(widths: [110, 440, 170]), rowCount: dump.rowCount) { r, c in
             let row = dump.row(r)
             return c == 0 ? row.offset : c == 1 ? row.hex : row.ascii
         }
@@ -139,46 +150,81 @@ func makeView(for content: Content, url: URL, onOpen: @escaping (URL) -> Void) -
     return view
 }
 
-@MainActor private func textView(_ string: String, tokens: [SyntaxToken] = [], attributed: NSAttributedString? = nil) -> NSView {
+/// Adds the rest of a long document below what is already on screen, so the reader's place and selection stay put.
+@MainActor private func addRest(of source: String, to scroll: NSView) {
+    struct Built: @unchecked Sendable { let text: NSAttributedString? }
+    let storage = ((scroll as? NSScrollView)?.documentView as? NSTextView)?.textStorage
+    Task { [weak storage] in
+        let whole = await Task.detached(priority: .userInitiated) { Built(text: MarkdownText.build(source)?.text) }.value.text
+        guard let storage, let whole else { return }
+        let shown = storage.length
+        if whole.length >= shown, whole.string.hasPrefix(storage.string) {
+            storage.append(whole.attributedSubstring(from: NSRange(location: shown, length: whole.length - shown)))
+        } else { storage.setAttributedString(whole) }
+    }
+}
+
+@MainActor private func textView(_ string: String, tokens: [SyntaxToken] = [], attributed: NSAttributedString? = nil, isReading: Bool = false) -> NSView {
     let scroll = NSTextView.scrollableTextView()
-    guard let text = scroll.documentView as? NSTextView else { return scroll }
+    let storage = NSTextStorage(), layout = PageLayoutManager(), container = NSTextContainer(size: NSSize(width: 0, height: CGFloat.greatestFiniteMagnitude))
+    storage.addLayoutManager(layout)
+    layout.addTextContainer(container)
+    let text = PageTextView(frame: scroll.bounds, textContainer: container)
+    text.isReading = isReading
+    text.minSize = .zero
+    text.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude)
+    text.isVerticallyResizable = true
+    text.autoresizingMask = [.width]
+    text.textContainer?.widthTracksTextView = true
+    scroll.documentView = text
+    scroll.backgroundColor = Look.page
+    text.backgroundColor = Look.page
     text.isEditable = false
     text.isRichText = attributed != nil
     text.usesFindBar = true
     text.isIncrementalSearchingEnabled = true
     text.layoutManager?.allowsNonContiguousLayout = true // lay out only what is on screen
-    text.textContainerInset = NSSize(width: 12, height: 12)
-    text.font = .monospacedSystemFont(ofSize: 13, weight: .regular)
-    text.textColor = .textColor
-    if let attributed { text.textStorage?.setAttributedString(attributed) } else { text.string = string }
-    if let storage = text.textStorage, !tokens.isEmpty {
+    text.linkTextAttributes = [.foregroundColor: Look.link, .cursor: NSCursor.pointingHand]
+    let lines = NSMutableParagraphStyle()
+    lines.lineHeightMultiple = 1.3
+    text.defaultParagraphStyle = lines
+    if let attributed { text.textStorage?.setAttributedString(attributed) }
+    else {
+        text.textStorage?.setAttributedString(NSAttributedString(string: string, attributes: [
+            .font: Look.mono(13.5), .foregroundColor: Look.ink, .paragraphStyle: lines]))
+    }
+    if !tokens.isEmpty {
         storage.beginEditing()
         for token in tokens where token.range.upperBound <= storage.length {
-            storage.addAttribute(.foregroundColor, value: SyntaxColors.color(token.kind), range: NSRange(token.range))
+            storage.addAttribute(.foregroundColor, value: Look.color(token.kind), range: NSRange(token.range))
         }
         storage.endEditing()
     }
     return scroll
 }
 
-/// Every colour has a contrast of at least 4.5:1 on the text background, in light and dark.
-@MainActor private enum SyntaxColors {
-    static func color(_ kind: SyntaxToken.Kind) -> NSColor {
-        switch kind {
-        case .comment: comment
-        case .string: string
-        case .number: number
-        case .keyword: keyword
-        case .name: name
+/// Draws the grey behind inline code as a small rounded chip around the letters, not the full height of the line.
+private final class PageLayoutManager: NSLayoutManager {
+    override func fillBackgroundRectArray(_ rects: UnsafePointer<NSRect>, count: Int, forCharacterRange range: NSRange, color: NSColor) {
+        guard color == Look.surface, let font = textStorage?.attribute(.font, at: range.location, effectiveRange: nil) as? NSFont else {
+            return super.fillBackgroundRectArray(rects, count: count, forCharacterRange: range, color: color)
+        }
+        let height = font.pointSize * 1.5
+        for r in UnsafeBufferPointer(start: rects, count: count) {
+            let chip = NSRect(x: r.minX - 3, y: r.maxY - height + font.pointSize * 0.16, width: r.width + 6, height: height)
+            NSBezierPath(roundedRect: chip, xRadius: 5, yRadius: 5).fill()
         }
     }
-    private static let comment = pair(0x5D6B79, 0x8E9BA8), string = pair(0xB4231A, 0xFF8A7A), number = pair(0x1C4FD6, 0x8FB4FF)
-    private static let keyword = pair(0x9B2393, 0xFF7AB8), name = pair(0x7A4A00, 0xE5B567)
+}
 
-    private static func pair(_ light: Int, _ dark: Int) -> NSColor {
-        func rgb(_ v: Int) -> NSColor { NSColor(srgbRed: CGFloat(v >> 16) / 255, green: CGFloat(v >> 8 & 255) / 255, blue: CGFloat(v & 255) / 255, alpha: 1) }
-        let day = rgb(light), night = rgb(dark)
-        return NSColor(name: nil) { $0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? night : day }
+/// Text with page margins. Documents keep a readable column in the middle; code uses the full width.
+private final class PageTextView: NSTextView {
+    var isReading = false
+    override func setFrameSize(_ size: NSSize) {
+        let side = isReading ? max(Look.margin, (size.width - Look.columnWidth) / 2) : Look.margin - 8
+        let inset = NSSize(width: side.rounded(), height: isReading ? 56 : 28)
+        if textContainerInset != inset { textContainerInset = inset }
+        super.setFrameSize(size)
     }
 }
 
@@ -190,7 +236,7 @@ func makeView(for content: Content, url: URL, onOpen: @escaping (URL) -> Void) -
     let scroll = NSScrollView()
     scroll.allowsMagnification = true
     scroll.maxMagnification = 20
-    scroll.drawsBackground = false
+    scroll.backgroundColor = Look.surface
     scroll.documentView = view
     view.frame = scroll.contentView.bounds
     view.autoresizingMask = [.width, .height]
@@ -203,45 +249,68 @@ func makeView(for content: Content, url: URL, onOpen: @escaping (URL) -> Void) -
     let out = NSMutableAttributedString()
     for descriptor in descriptors.prefix(20) {
         let name = CTFontDescriptorCopyAttribute(descriptor, kCTFontDisplayNameAttribute) as? String ?? "Font"
-        out.append(NSAttributedString(string: name + "\n", attributes: [.font: NSFont.systemFont(ofSize: 13), .foregroundColor: NSColor.secondaryLabelColor]))
+        out.append(NSAttributedString(string: name + "\n", attributes: [.font: Look.sans(12, .bold), .foregroundColor: Look.quiet]))
         for (size, sample) in [(48.0, "Aa Bb Cc 123"), (24, "The quick brown fox jumps over the lazy dog"),
                                (16, "ABCDEFGHIJKLMNOPQRSTUVWXYZ abcdefghijklmnopqrstuvwxyz 0123456789 &@?!%")] {
             let font = CTFontCreateWithFontDescriptor(descriptor, size, nil) as NSFont
-            out.append(NSAttributedString(string: sample + "\n\n", attributes: [.font: font, .foregroundColor: NSColor.textColor]))
+            out.append(NSAttributedString(string: sample + "\n\n", attributes: [.font: font, .foregroundColor: Look.ink]))
         }
     }
-    return textView("", attributed: out)
+    return textView("", attributed: out, isReading: true)
 }
 
 /// A table that asks for only the cells on screen, used for CSV, archives and hex.
 @MainActor
 final class GridView: NSScrollView, NSTableViewDataSource, NSTableViewDelegate {
+    enum Kind { case data, list(widths: [CGFloat]), bytes(widths: [CGFloat]) }
     private let table = CopyTable()
     private let rows: Int
     private let value: (Int, Int) -> String
-    private let cellFont: NSFont
+    private let cellFont: NSFont, isBytes: Bool
+    private var alignments: [NSTextAlignment]
 
-    init(columns: [String], widths: [CGFloat]?, rowCount: Int, monospaced: Bool = false, value: @escaping (Int, Int) -> String) {
+    init(columns: [String], kind: Kind, rowCount: Int, value: @escaping (Int, Int) -> String) {
         rows = rowCount
         self.value = value
-        cellFont = monospaced ? .monospacedSystemFont(ofSize: 12, weight: .regular) : .systemFont(ofSize: 13)
+        var widths: [CGFloat] = []
+        switch kind {
+        case .bytes(let fixed): (widths, isBytes, cellFont) = (fixed, true, Look.mono(13))
+        case .list(let fixed): (widths, isBytes, cellFont) = (fixed, false, Look.digits(14))
+        case .data: (isBytes, cellFont) = (false, Look.digits(14))
+        }
+        alignments = columns.indices.map { if case .list = kind, $0 > 0 { .right } else { .left } }
+        if case .data = kind {
+            // The first rows are enough to choose a width and to see which columns hold numbers.
+            let sample = 0..<min(rowCount, 40)
+            for c in columns.indices {
+                let cells = sample.map { value($0, c) }.filter { !$0.isEmpty }
+                widths.append(min(360, max(84, CGFloat(cells.reduce(columns[c].count) { max($0, $1.count) }) * 8.2 + 28)))
+                if !cells.isEmpty, cells.allSatisfy({ Double($0.replacingOccurrences(of: ",", with: "")) != nil }) { alignments[c] = .right }
+            }
+        }
         super.init(frame: .zero)
         for (i, title) in columns.enumerated() {
             let column = NSTableColumn(identifier: .init(String(i)))
-            column.title = title.isEmpty ? "Column \(i + 1)" : title
-            column.width = widths?[i] ?? 140
+            column.headerCell = HeaderCell(textCell: title.isEmpty ? "Column \(i + 1)" : title)
+            column.headerCell.alignment = alignments[i]
+            column.width = widths[i]
             column.minWidth = 40
             table.addTableColumn(column)
         }
         table.columnAutoresizingStyle = .noColumnAutoresizing
-        table.usesAlternatingRowBackgroundColors = !monospaced
         table.allowsMultipleSelection = true
-        table.rowHeight = 20
+        table.backgroundColor = Look.page
+        table.gridColor = Look.rule
+        table.gridStyleMask = isBytes ? [] : .solidHorizontalGridLineMask
+        table.intercellSpacing = NSSize(width: 26, height: isBytes ? 0 : 1)
+        table.rowHeight = isBytes ? 24 : 37
         table.usesAutomaticRowHeights = false
+        table.headerView = NSTableHeaderView(frame: NSRect(x: 0, y: 0, width: 100, height: 38))
         table.rowText = { r in (0..<columns.count).map { value(r, $0) }.joined(separator: "\t") }
         table.dataSource = self
         table.delegate = self
         documentView = table
+        backgroundColor = Look.page
         hasVerticalScroller = true
         hasHorizontalScroller = true
     }
@@ -251,20 +320,64 @@ final class GridView: NSScrollView, NSTableViewDataSource, NSTableViewDelegate {
     func tableView(_ t: NSTableView, viewFor column: NSTableColumn?, row: Int) -> NSView? {
         guard let column, let index = Int(column.identifier.rawValue) else { return nil }
         let id = NSUserInterfaceItemIdentifier("cell")
-        let field = t.makeView(withIdentifier: id, owner: nil) as? NSTextField ?? {
-            let f = NSTextField(labelWithString: "")
-            f.identifier = id
-            f.font = cellFont
-            f.lineBreakMode = .byTruncatingTail
-            f.maximumNumberOfLines = 1
-            return f
+        let cell = t.makeView(withIdentifier: id, owner: nil) as? CenteredCell ?? {
+            let c = CenteredCell(font: cellFont)
+            c.identifier = id
+            return c
         }()
+        guard let field = cell.textField else { return cell }
         field.stringValue = value(row, index)
-        return field
+        field.alignment = alignments[index]
+        field.textColor = isBytes && index == 0 ? Look.quiet : Look.ink
+        return cell
+    }
+}
+
+private final class CenteredCell: NSTableCellView {
+    init(font: NSFont) {
+        super.init(frame: .zero)
+        let f = NSTextField(labelWithString: "")
+        f.font = font
+        f.lineBreakMode = .byTruncatingTail
+        f.maximumNumberOfLines = 1
+        addSubview(f)
+        textField = f
+    }
+    required init?(coder: NSCoder) { fatalError("not used") }
+    // Plain frames, not constraints, so fast scrolling stays cheap.
+    override func layout() {
+        super.layout()
+        guard let f = textField else { return }
+        let h = ceil(f.intrinsicContentSize.height)
+        f.frame = NSRect(x: 0, y: ((bounds.height - h) / 2).rounded(), width: bounds.width, height: h)
+    }
+}
+
+/// Small bold grey titles over one heavy rule.
+private final class HeaderCell: NSTableHeaderCell {
+    override func draw(withFrame frame: NSRect, in view: NSView) {
+        Look.page.setFill()
+        frame.fill()
+        Look.ink.setFill()
+        NSRect(x: frame.minX, y: frame.maxY - 2, width: frame.width, height: 2).fill()
+        drawInterior(withFrame: frame, in: view)
+    }
+    override func drawInterior(withFrame frame: NSRect, in view: NSView) {
+        let style = NSMutableParagraphStyle()
+        style.alignment = alignment
+        style.lineBreakMode = .byTruncatingTail
+        let text = NSAttributedString(string: stringValue, attributes: [.font: Look.sans(12, .bold), .foregroundColor: Look.quiet, .kern: 0.3, .paragraphStyle: style])
+        let h = ceil(text.size().height)
+        text.draw(in: NSRect(x: frame.minX + 9, y: frame.midY - h / 2 - 1, width: max(0, frame.width - 18), height: h))
     }
 }
 
 private final class CopyTable: NSTableView {
+    /// Lines only between real rows, not down the empty space under a short table.
+    override func drawGrid(inClipRect clip: NSRect) {
+        guard numberOfRows > 0 else { return }
+        super.drawGrid(inClipRect: clip.intersection(NSRect(x: clip.minX, y: 0, width: clip.width, height: rect(ofRow: numberOfRows - 1).maxY)))
+    }
     var rowText: ((Int) -> String)?
     @objc func copy(_ sender: Any?) {
         guard let rowText, !selectedRowIndexes.isEmpty else { return }
@@ -275,10 +388,12 @@ private final class CopyTable: NSTableView {
 
 @MainActor
 func renderToPNG(_ url: URL, output: URL) async {
+    if ProcessInfo.processInfo.environment["RENDER_DARK"] != nil { NSApp.appearance = NSAppearance(named: .darkAqua) }
     let controller = DetailController()
-    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 600), styleMask: [.titled], backing: .buffered, defer: false)
+    let height = Double(ProcessInfo.processInfo.environment["RENDER_HEIGHT"] ?? "") ?? 600
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: height), styleMask: [.titled], backing: .buffered, defer: false)
     window.contentViewController = controller
-    window.setContentSize(NSSize(width: 900, height: 600))
+    window.setContentSize(NSSize(width: 900, height: height))
     controller.show(url, mode: .automatic)
     await controller.finishLoading()
     try? await Task.sleep(for: .milliseconds(Int(ProcessInfo.processInfo.environment["RENDER_WAIT_MS"] ?? "") ?? 700))
