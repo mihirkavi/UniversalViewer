@@ -41,6 +41,15 @@ exports.run = async () => {
     assert.equal((await api.readPage(big, -5)).start, 0);
     assert.ok(api.hexRows(Buffer.from('Hi'), 16).startsWith('00000010  48 69'));
     lines.push('ok   paging in a 3 GB file');
+    const root = path.join(__dirname, '..'), pdf = path.join(dir, 'two.pdf');
+    fs.writeFileSync(pdf, '%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Count 2/Kids[3 0 R 4 0 R]>>endobj\n' +
+      '3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 100]>>endobj\n4 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 100 200]/Rotate 90>>endobj\ntrailer<</Root 1 0 R>>\n');
+    assert.deepEqual(await api.pdfSizes(root, pdf), [[200, 100], [200, 100]]);
+    const drawn = await api.pdfPage(root, pdf, 2, 400);
+    assert.equal(drawn.readUInt32BE(16), 400); assert.equal(drawn.readUInt32BE(20), 200);
+    await assert.rejects(api.pdfPage(root, pdf, 3, 400));
+    await assert.rejects(api.pdfSizes(root, path.join(dir, 'a.bin')));
+    lines.push('ok   PDF page sizes and pictures');
   } catch (error) { lines.push('FAIL ' + error.stack); }
   fs.writeFileSync(process.env.UV_RESULT, lines.join('\n') + '\n');
   if (lines.some(l => l.startsWith('FAIL'))) throw new Error('tests failed');

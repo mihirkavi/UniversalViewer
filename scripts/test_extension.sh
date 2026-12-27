@@ -5,6 +5,7 @@ set -eu
 cd "$(dirname "$0")/.."
 viewers="${MAC_FILE_VIEWERS:-$HOME/Projects/vscode-file-viewers}"
 tmp="$(mktemp -d /tmp/uvx.XXXX)"
+trap 'rm -rf "$tmp"' EXIT
 export UV_RESULT="$tmp/result.txt"
 app="/Applications/Visual Studio Code.app/Contents/MacOS"
 binary="$app/$(plutil -extract CFBundleExecutable raw "$app/../Info.plist")"

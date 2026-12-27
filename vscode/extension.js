@@ -11,15 +11,19 @@ const PAGE = 16 * 1024;
 const MAC_VIEWER = 'mihirkavishwar.file-viewers';
 const BUILT_IN_IMAGES = new Set(['.png', '.jpg', '.jpeg', '.jpe', '.gif', '.bmp', '.ico', '.webp', '.avif']);
 
-const run = (file, args) => new Promise((resolve, reject) =>
-  execFile(file, args, { timeout: 15000, maxBuffer: 1 << 20 }, (error, stdout) =>
-    stdout ? resolve(stdout) : error ? reject(error) : resolve('')));
+const run = (file, args, encoding = 'utf8') => new Promise((resolve, reject) =>
+  execFile(file, args, { timeout: 15000, maxBuffer: 1 << 26, encoding }, (error, stdout, stderr) =>
+    stdout.length ? resolve(stdout) : reject(new Error(String(stderr).trim() || error?.message || 'Nothing was returned'))));
 
 async function identify(extensionPath, file) {
-  const line = JSON.parse(await run(path.join(extensionPath, 'bin', 'uview'), [file]));
+  const line = JSON.parse(await run(tool(extensionPath), [file]));
   if (!line.identity) throw new Error(line.error || 'The file could not be read');
   return line.identity;
 }
+
+const tool = extensionPath => path.join(extensionPath, 'bin', 'uview');
+const pdfSizes = async (extensionPath, file) => JSON.parse(await run(tool(extensionPath), ['pages', file]));
+const pdfPage = (extensionPath, file, number, width) => run(tool(extensionPath), ['render', file, String(number), String(width)], 'buffer');
 
 /** File endings Mac File Viewers registers for, read from its manifest so the list is never copied here. */
 function macViewerHandles(file) {
@@ -96,6 +100,67 @@ ask(0);
 </script></body></html>`;
 }
 
+/** PDF pages as pictures, drawn by macOS only when they scroll into view. */
+function pdfHtml(sizes, identity) {
+  const nonce = crypto.randomBytes(16).toString('hex');
+  return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>PDF</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'">
+<style nonce="${nonce}">
+body{margin:0;padding:0;font-family:var(--vscode-font-family);color:var(--vscode-foreground)}
+nav{position:sticky;top:0;z-index:1;display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:8px 16px;background:var(--vscode-editor-background);border-bottom:1px solid var(--vscode-panel-border)}
+nav span{color:var(--vscode-descriptionForeground)}nav .push{margin-left:auto}
+button{color:var(--vscode-button-secondaryForeground);background:var(--vscode-button-secondaryBackground);border:0;padding:4px 10px;border-radius:3px;cursor:pointer}
+input{width:4em;color:var(--vscode-input-foreground);background:var(--vscode-input-background);border:1px solid var(--vscode-input-border,transparent);padding:3px 6px}
+main{padding:16px;overflow-x:auto}
+img{display:block;margin:0 auto 16px;background:#fff;box-shadow:0 1px 6px rgba(0,0,0,.35);max-width:none}
+</style></head><body><nav aria-label="PDF">
+<label>Page <input id="go" inputmode="numeric" value="1"></label><span>of ${sizes.length.toLocaleString('en-US')} · ${escape(identity.typeName)}</span>
+<button id="out" class="push" aria-label="Zoom out">−</button><span id="zoom" aria-live="polite">Fit</span><button id="in" aria-label="Zoom in">+</button>
+<button id="app">Open in Universal Viewer App</button></nav><main id="pages"></main>
+<script nonce="${nonce}">
+const vs=acquireVsCodeApi(),$=id=>document.getElementById(id),sizes=${JSON.stringify(sizes)},blank='data:image/gif;base64,R0lGODlhAQABAAAAACwAAAAAAQABAAA=';
+let zoom=1;const wanted=new Map(),pages=sizes.map(([w,h],i)=>{const m=new Image();m.src=blank;m.alt='Page '+(i+1);m.dataset.n=i+1;$('pages').append(m);return m});
+function layout(){const room=Math.min(document.documentElement.clientWidth-32,900);pages.forEach((m,i)=>{const w=Math.max(80,room*zoom);m.style.width=w+'px';m.style.height=w*sizes[i][1]/sizes[i][0]+'px'});$('zoom').textContent=zoom===1?'Fit':Math.round(zoom*100)+'%'}
+function ask(m){const width=Math.min(4000,Math.round(m.clientWidth*devicePixelRatio));if(wanted.get(m)===width)return;wanted.set(m,width);vs.postMessage({type:'render',page:+m.dataset.n,width})}
+const near=new Set();
+const watch=new IntersectionObserver(es=>es.forEach(e=>{const m=e.target;if(e.isIntersecting){near.add(m);ask(m)}else{near.delete(m);wanted.delete(m);m.src=blank;vs.postMessage({type:'cancel',page:+m.dataset.n})}}),{rootMargin:'800px'});
+layout();pages.forEach(m=>watch.observe(m));
+addEventListener('message',e=>{const m=pages[e.data.page-1];if(m&&wanted.get(m)===e.data.width){if(e.data.png)m.src='data:image/png;base64,'+e.data.png;else m.alt='Page '+e.data.page+' could not be drawn'}});
+let later;const again=()=>{clearTimeout(later);later=setTimeout(()=>near.forEach(ask),150)};
+function scale(z){const y=scrollY/Math.max(1,document.body.scrollHeight);zoom=Math.min(4,Math.max(.25,z));layout();scrollTo(0,y*document.body.scrollHeight);again()}
+$('in').onclick=()=>scale(zoom*1.25);$('out').onclick=()=>scale(zoom/1.25);addEventListener('resize',()=>{layout();again()});
+$('app').onclick=()=>vs.postMessage({type:'app'});
+$('go').onchange=e=>{const m=pages[Math.min(pages.length,Math.max(1,parseInt(e.target.value,10)||1))-1];if(m)scrollTo(0,m.offsetTop-60)};
+addEventListener('scroll',()=>{if(document.activeElement===$('go'))return;const m=pages.find(p=>p.getBoundingClientRect().bottom>120);if(m)$('go').value=m.dataset.n},{passive:true});
+</script></body></html>`;
+}
+
+async function showPdf(extensionPath, uri, panel, identity) {
+  const file = uri.fsPath, sizes = await pdfSizes(extensionPath, file);
+  const queue = [];
+  let busy = 0, closed = false;
+  panel.onDidDispose(() => { closed = true; queue.length = 0; });
+  const next = () => {
+    while (busy < 3 && queue.length) {
+      const job = queue.pop(); // the page scrolled to last matters most
+      busy++;
+      pdfPage(extensionPath, file, job.page, job.width).then(b => b.toString('base64'), () => null).then(png => {
+        busy--;
+        if (!closed) { panel.webview.postMessage({ ...job, png }); next(); }
+      });
+    }
+  };
+  const drop = page => { const i = queue.findIndex(j => j.page === page); if (i >= 0) queue.splice(i, 1); };
+  panel.webview.options = { enableScripts: true, localResourceRoots: [] };
+  panel.webview.onDidReceiveMessage(m => {
+    if (m.type === 'app') return openInApp(uri);
+    if (!Number.isInteger(m.page) || m.page < 1 || m.page > sizes.length) return;
+    drop(m.page);
+    if (m.type === 'render' && Number.isInteger(m.width)) { queue.push({ page: m.page, width: m.width }); next(); }
+  });
+  panel.webview.html = pdfHtml(sizes, identity);
+}
+
 async function openInApp(uri) {
   try { await new Promise((resolve, reject) => execFile('/usr/bin/open', ['-b', APP_ID, uri.fsPath], e => (e ? reject(e) : resolve()))); }
   catch { vscode.window.showErrorMessage('The Universal Viewer app could not be opened. Check that it is in your Applications folder.'); }
@@ -127,6 +192,11 @@ class Provider {
       }, 0);
       return;
     }
+    if (identity.kind === 'pdf') {
+      // A damaged or locked PDF falls through to the hex view.
+      try { return await showPdf(this.context.extensionPath, document.uri, panel, identity); }
+      catch (error) { vscode.window.showWarningMessage(error.message); }
+    }
     panel.webview.options = { enableScripts: true, localResourceRoots: [] };
     panel.webview.onDidReceiveMessage(async message => {
       if (message.type === 'app') return openInApp(document.uri);
@@ -151,4 +221,4 @@ function activate(context) {
     vscode.commands.registerCommand('universalViewer.openInApp', uri => { if (target(uri)) return openInApp(target(uri)); }));
 }
 
-module.exports = { activate, deactivate() {}, _test: { editorFor, hexRows, readPage, identify, page, PAGE } };
+module.exports = { activate, deactivate() {}, _test: { editorFor, hexRows, readPage, identify, page, PAGE, pdfSizes, pdfPage, pdfHtml } };

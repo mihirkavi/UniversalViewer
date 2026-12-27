@@ -1,6 +1,5 @@
 import AppKit
 import ImageIO
-import PDFKit
 import UniformTypeIdentifiers
 import ViewerCore
 
@@ -15,13 +14,17 @@ public enum FileReader {
         public let nextOffset: Int64?
     }
 
+    private static let pdfs = ReadCache<PDFReader>()
+    private static let documents = ReadCache<String>()
+
     public static let defaultLimit = 64 * 1024
     public static let maxLimit = 1024 * 1024
 
     /// `offset` and `limit` are bytes: of the file for plain text and binary data, of the extracted text for documents.
-    public static func read(_ url: URL, offset: Int64 = 0, limit: Int = defaultLimit) throws -> Reading {
+    /// `page` picks one page of a PDF, counted from 1.
+    public static func read(_ url: URL, offset: Int64 = 0, limit: Int = defaultLimit, page: Int? = nil) throws -> Reading {
         let id = try FileIdentifier.identify(url)
-        let offset = max(0, offset), limit = min(max(16, limit), maxLimit)
+        let offset = min(max(0, offset), 1 << 50), limit = min(max(16, limit), maxLimit)
         func extracted(_ text: String) -> Reading {
             let (part, next) = slice(text, offset: offset, limit: limit)
             return Reading(identity: id, text: part, picture: nil, nextOffset: next)
@@ -35,17 +38,24 @@ public enum FileReader {
             if id.mediaType == "image/svg+xml" { return try plainText(url, id, offset, limit) }
             if let (jpeg, size) = picture(url) { return Reading(identity: id, text: size, picture: jpeg, nextOffset: nil) }
         case .pdf:
-            if let pdf = PDFDocument(url: url) {
+            if let pdf = pdfs.value(for: url, make: { PDFReader(url: url) }) {
                 if pdf.isLocked { return extracted("This PDF needs a password.") }
-                let text = pdfText(pdf, enough: Int(clamping: offset) + limit)
-                return extracted(text.isEmpty ? "This PDF has no text layer (\(pdf.pageCount) pages). It is probably a scan." : text)
+                if let page {
+                    guard (1...max(1, pdf.pageCount)).contains(page) else { return extracted("This PDF has \(pdf.pageCount) pages.") }
+                    return extracted(pdf.text(page: page - 1))
+                }
+                let (text, isComplete) = pdf.text(enough: Int(clamping: offset) + limit)
+                let (part, next) = slice(text, offset: offset, limit: limit)
+                // Text recognition stops after a few seconds; what follows is read on the next call.
+                return Reading(identity: id, text: part, picture: nil,
+                               nextOffset: next ?? (isComplete ? nil : max(offset, Int64(text.utf8.count))))
             }
         case .archive:
             if let zip = try? ZipArchive(url: url) {
                 return extracted(zip.entries.map { "\($0.size)\t\($0.name)" }.joined(separator: "\n"))
             }
         case .document:
-            if let text = officeText(url, id) { return extracted(text) }
+            if let text = documents.value(for: url, make: { officeText(url, id) }) { return extracted(text) }
             if (try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true {
                 return extracted("No text could be read from this document.")
             }
@@ -98,6 +108,18 @@ public enum FileReader {
         return (String(text[boundary(Int(offset))..<to]), end < bytes.count ? Int64(bytes.distance(from: bytes.startIndex, to: to)) : nil)
     }
 
+    /// Gets text recognition ready. Run once after installing.
+    public static func prepare() { PDFReader.prepare() }
+
+    // MARK: PDF pages for other programs
+
+    /// Width and height of every page, in points. Nil if the file is not a readable PDF.
+    public static func pdfPageSizes(_ url: URL) -> [[Double]]? { PDFReader(url: url).flatMap { $0.isLocked ? nil : $0.sizes } }
+    /// One page as a PNG. Pages count from 1.
+    public static func pdfPage(_ url: URL, page: Int, width: Int) -> Data? {
+        PDFReader(url: url).flatMap { (1...max(1, $0.pageCount)).contains(page) ? $0.png(page: page - 1, width: min(4000, max(50, width))) : nil }
+    }
+
     // MARK: Pictures and documents
 
     private static func picture(_ url: URL) -> (Data, String)? {
@@ -114,20 +136,10 @@ public enum FileReader {
         return (out as Data, "\(width) × \(height) pixels")
     }
 
-    private static func pdfText(_ pdf: PDFDocument, enough: Int) -> String {
-        var text = "", hasText = false
-        for i in 0..<pdf.pageCount {
-            let page = pdf.page(at: i)?.string ?? ""
-            hasText = hasText || !page.allSatisfy(\.isWhitespace)
-            text += "--- page \(i + 1) of \(pdf.pageCount) ---\n\(page)\n"
-            if text.utf8.count > enough { return text } // later pages are read when they are asked for
-        }
-        return hasText ? text : ""
-    }
-
     private static func officeText(_ url: URL, _ id: FileIdentity) -> String? {
         if id.mediaType.hasSuffix("spreadsheetml.sheet") { return OfficeXML.workbook(url) }
         if id.mediaType.hasSuffix("presentationml.presentation") { return OfficeXML.slides(url) }
+        if ["pages", "numbers", "key"].contains(url.pathExtension.lowercased()), let text = IWork(url)?.text { return text }
         let types: [String: NSAttributedString.DocumentType] = [
             "docx": .officeOpenXML, "docm": .officeOpenXML, "doc": .docFormat, "rtf": .rtf, "rtfd": .rtfd, "odt": .openDocument]
         let named = types[url.pathExtension.lowercased()]

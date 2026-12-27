@@ -5,8 +5,11 @@ import ViewerReader
 let usage = """
 usage: uview FILE...                         what each file really is, as JSON
        uview find WORDS... [--in FOLDER]     find files by name, best match first
-       uview read FILE [--offset N]          the file as text (documents and PDFs included)
+       uview read FILE [--offset N] [--page N]   the file as text (documents, PDFs and scans included)
+       uview pages FILE                      the page sizes of a PDF, as JSON
+       uview render FILE PAGE WIDTH          one PDF page as a PNG, on standard output
        uview show FILE                       open it in the Universal Viewer app
+       uview prepare                         get text recognition ready (once, after installing)
        uview mcp                             serve these to AI agents over MCP (stdio)
 """
 
@@ -37,12 +40,22 @@ case "find":
     exit(hits.isEmpty ? 1 : 0)
 case "read":
     let offset = option("--offset").flatMap(Int64.init) ?? 0
+    let page = option("--page").flatMap { Int($0) }
     guard words.count == 2 else { fail(usage, 2) }
     do {
-        let reading = try FileReader.read(URL(fileURLWithPath: words[1]), offset: offset)
+        let reading = try FileReader.read(URL(fileURLWithPath: words[1]), offset: offset, page: page)
         print(reading.text)
         if let next = reading.nextOffset { FileHandle.standardError.write(Data("more: --offset \(next)\n".utf8)) }
     } catch { fail(error.localizedDescription) }
+case "prepare": FileReader.prepare()
+case "pages":
+    guard words.count == 2 else { fail(usage, 2) }
+    guard let sizes = FileReader.pdfPageSizes(URL(fileURLWithPath: words[1])) else { fail("This PDF is damaged or needs a password.") }
+    print(String(decoding: try JSONEncoder().encode(sizes), as: UTF8.self))
+case "render":
+    guard words.count == 4, let page = Int(words[2]), let width = Int(words[3]) else { fail(usage, 2) }
+    guard let png = FileReader.pdfPage(URL(fileURLWithPath: words[1]), page: page, width: width) else { fail("That page could not be drawn.") }
+    FileHandle.standardOutput.write(png)
 case "show":
     guard words.count == 2 else { fail(usage, 2) }
     if let problem = showInApp(words[1]) { fail(problem) }

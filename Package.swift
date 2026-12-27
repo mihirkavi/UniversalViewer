@@ -14,6 +14,6 @@ let package = Package(
         .target(name: "ViewerReader", dependencies: ["ViewerCore"]),
         .executableTarget(name: "UniversalViewer", dependencies: ["ViewerCore"]),
         .executableTarget(name: "uview", dependencies: ["ViewerCore", "ViewerReader"]),
-        .testTarget(name: "ViewerCoreTests", dependencies: ["ViewerCore", "ViewerReader"]),
+        .testTarget(name: "ViewerCoreTests", dependencies: ["ViewerCore", "ViewerReader"], resources: [.copy("Fixtures")]),
     ]
 )

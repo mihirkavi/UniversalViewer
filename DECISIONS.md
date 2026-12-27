@@ -7,3 +7,6 @@
 5. **The VS Code extension routes, it does not duplicate.** It identifies files with `uview`, hands them to VS Code or Mac File Viewers, and draws only the hex view itself.
 6. **In-memory index checked on every search, no database or background service.** Re-checking about 5,800 folder dates takes a few milliseconds, results are never stale, and no list of private file names is stored. Revisit if a tree is far larger.
 7. **One binary for agents.** `uview` ships inside the app; MCP is written directly on JSON-RPC, with no dependencies.
+8. **Scans are read with Apple's Vision, on this Mac, page by page.** Only pages with fewer than 16 characters of their own text are recognised, and a call stops after about 8 seconds with a place to continue. The first use by each newly built program took 43 seconds, whatever the settings, so `install_app.sh` does that once. A macOS update may bring the wait back; run `uview prepare`.
+9. **iWork is read by decoding its undocumented parts,** checked against documents made by the apps on 2026-12-27. Unknown parts are skipped. The alternative, driving the Apple apps, is slow and visible.
+10. **PDF pages in VS Code are pictures from `uview render`,** not pdf.js, so there is no large dependency.

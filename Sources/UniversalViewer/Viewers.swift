@@ -7,7 +7,7 @@ import ViewerCore
 
 /// What was read from disk, ready to be drawn.
 enum Content: @unchecked Sendable {
-    case folder([FolderItem]), text(DecodedText), table(DelimitedTable), image(CGImage, width: Int, height: Int)
+    case folder([FolderItem]), text(DecodedText, [SyntaxToken]), table(DelimitedTable), image(CGImage, width: Int, height: Int)
     case archive(ZipArchive), hex(HexDump), pdf, media, font, vector, quickLook
 
     static func load(_ url: URL, mode: ViewMode) async throws -> (FileIdentity, Content) {
@@ -15,20 +15,20 @@ enum Content: @unchecked Sendable {
             let id = try FileIdentifier.identify(url)
             if id.kind == .folder { return (id, .folder(try FolderListing.items(in: url))) }
             switch mode {
-            case .text: return (id, .text(try TextDecoder.read(url)))
+            case .text: return (id, styled(try TextDecoder.read(url), url))
             case .hex: return (id, .hex(try HexDump(url: url)))
             case .quickLook: return (id, .quickLook)
             case .automatic: break
             }
             switch id.kind {
             case .folder, .document: return (id, .quickLook)
-            case .text: return (id, .text(try TextDecoder.read(url)))
+            case .text: return (id, styled(try TextDecoder.read(url), url))
             case .table:
                 let text = try TextDecoder.read(url)
                 let tab: Character? = id.mediaType == "text/tab-separated-values" ? "\t" : nil
                 let table = DelimitedTable(text: text.string, delimiter: tab, isCut: text.isTruncated)
                 // A file with thousands of columns is not a usable grid.
-                return (id, table.columnCount <= 500 ? .table(table) : .text(text))
+                return (id, table.columnCount <= 500 ? .table(table) : .text(text, []))
             case .image: return (id, id.mediaType == "image/svg+xml" ? .vector : try image(url))
             case .archive:
                 if let zip = try? ZipArchive(url: url) { return (id, .archive(zip)) }
@@ -39,6 +39,10 @@ enum Content: @unchecked Sendable {
             case .hex: return (id, .hex(try HexDump(url: url)))
             }
         }.value
+    }
+
+    private static func styled(_ text: DecodedText, _ url: URL) -> Content {
+        .text(text, SyntaxScanner(fileName: url.lastPathComponent)?.scan(text.string) ?? [])
     }
 
     /// Decodes at no more than 4,096 pixels a side, so a huge photo cannot exhaust memory.
@@ -60,8 +64,8 @@ func makeView(for content: Content, url: URL, onOpen: @escaping (URL) -> Void) -
     case .folder(let items):
         let note = items.count == 1 ? "1 item" : "\(items.count.formatted()) items"
         return (items.isEmpty ? messageView("This folder is empty", detail: url.lastPathComponent) : GalleryView(items: items, onOpen: onOpen), note)
-    case .text(let text):
-        return (textView(text.string), text.encodingName + (text.isTruncated ? "  ·  Showing the first 4 MB" : ""))
+    case .text(let text, let tokens):
+        return (textView(text.string, tokens: tokens), text.encodingName + (text.isTruncated ? "  ·  Showing the first 4 MB" : ""))
     case .table(let table):
         let header = table.rows.first ?? []
         let columns = (0..<table.columnCount).map { $0 < header.count ? header[$0] : "" }
@@ -135,7 +139,7 @@ func makeView(for content: Content, url: URL, onOpen: @escaping (URL) -> Void) -
     return view
 }
 
-@MainActor private func textView(_ string: String, attributed: NSAttributedString? = nil) -> NSView {
+@MainActor private func textView(_ string: String, tokens: [SyntaxToken] = [], attributed: NSAttributedString? = nil) -> NSView {
     let scroll = NSTextView.scrollableTextView()
     guard let text = scroll.documentView as? NSTextView else { return scroll }
     text.isEditable = false
@@ -147,7 +151,35 @@ func makeView(for content: Content, url: URL, onOpen: @escaping (URL) -> Void) -
     text.font = .monospacedSystemFont(ofSize: 13, weight: .regular)
     text.textColor = .textColor
     if let attributed { text.textStorage?.setAttributedString(attributed) } else { text.string = string }
+    if let storage = text.textStorage, !tokens.isEmpty {
+        storage.beginEditing()
+        for token in tokens where token.range.upperBound <= storage.length {
+            storage.addAttribute(.foregroundColor, value: SyntaxColors.color(token.kind), range: NSRange(token.range))
+        }
+        storage.endEditing()
+    }
     return scroll
+}
+
+/// Every colour has a contrast of at least 4.5:1 on the text background, in light and dark.
+@MainActor private enum SyntaxColors {
+    static func color(_ kind: SyntaxToken.Kind) -> NSColor {
+        switch kind {
+        case .comment: comment
+        case .string: string
+        case .number: number
+        case .keyword: keyword
+        case .name: name
+        }
+    }
+    private static let comment = pair(0x5D6B79, 0x8E9BA8), string = pair(0xB4231A, 0xFF8A7A), number = pair(0x1C4FD6, 0x8FB4FF)
+    private static let keyword = pair(0x9B2393, 0xFF7AB8), name = pair(0x7A4A00, 0xE5B567)
+
+    private static func pair(_ light: Int, _ dark: Int) -> NSColor {
+        func rgb(_ v: Int) -> NSColor { NSColor(srgbRed: CGFloat(v >> 16) / 255, green: CGFloat(v >> 8 & 255) / 255, blue: CGFloat(v & 255) / 255, alpha: 1) }
+        let day = rgb(light), night = rgb(dark)
+        return NSColor(name: nil) { $0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? night : day }
+    }
 }
 
 @MainActor private func imageView(_ image: NSImage) -> NSView {

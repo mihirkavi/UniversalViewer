@@ -9,18 +9,18 @@ A small, fast, read-only Mac app that opens any file or folder. It identifies fi
 
 Both use the same core, so a person and an agent get the same answer.
 
-**Status:** 0.2.0, early. App and VS Code extension run on this Mac (macOS 14 or newer); not signed for distribution. The spec comes from Mihir's description and has not yet been checked against the original idea in Manifest.
+**Status:** 0.3.0, early. App and VS Code extension run on this Mac (macOS 14 or newer); not signed for distribution. The spec comes from Mihir's description and has not yet been checked against the original idea in Manifest.
 
 ## For agents
 
-`uview mcp` serves three read-only tools over MCP: `find_files`, `read_file` (text from code, PDF, Word, Excel, PowerPoint, RTF; pictures as images; hex for the rest) and `show_file`, which opens a file in the app for the person. Registered on this Mac with Claude Code and Codex:
+`uview mcp` serves three read-only tools over MCP: `find_files`, `read_file` (text from code, PDF, scanned PDF, Word, Excel, PowerPoint, Pages, Numbers, Keynote, RTF; pictures as images; hex for the rest) and `show_file`, which opens a file in the app for the person. Registered on this Mac with Claude Code and Codex:
 
 ```sh
 claude mcp add --scope user universal-viewer -- "/Applications/Universal Viewer.app/Contents/Helpers/uview" mcp
 codex mcp add universal-viewer -- "/Applications/Universal Viewer.app/Contents/Helpers/uview" mcp
 ```
 
-Measured 2026-12-27 on an 8 GB Apple silicon Mac, home folder of about 5,800 folders, small sample files: search 6 to 12 ms (median), first search 76 ms, repeat reads up to 1 ms, a read 9 GB into a 10 GB file 0.6 ms, 32 MB of memory.
+Measured 2026-12-27 on an 8 GB Apple silicon Mac, home folder of about 5,800 folders, small sample files: search 6 to 12 ms (median), first search 76 ms, repeat reads up to 1 ms, a read 9 GB into a 10 GB file 0.6 ms, 32 MB of memory. Scanned pages, on a clean 12-page test: about 0.2 seconds each, 480 of 480 lines exact; real scans will be less clean. Reading scans raises memory to about 180 MB.
 
 ## For people
 
@@ -31,7 +31,7 @@ Thumbnail gallery, folder sidebar, ⌘K to find a file as you type, back and for
 | Files | How |
 |---|---|
 | Folders | Thumbnail gallery and sidebar tree |
-| Text, code, JSON, XML, HTML source | Text view with find. First 4 MB of larger files |
+| Text, code, JSON, XML, HTML source | Text view with find, and colours for code up to 512 KB. First 4 MB of larger files |
 | CSV, TSV | Table. Up to 4 MB or 50,000 rows |
 | Images, camera RAW, SVG | ImageIO, decoded at up to 4,096 px; SVG through AppKit |
 | PDF | PDFKit |
@@ -51,7 +51,8 @@ IANA media types, WHATWG MIME Sniffing signatures and text rule, Unicode byte or
 
 ```sh
 swift test
-scripts/build_app.sh                    # makes build/Universal Viewer.app
+scripts/install_app.sh                  # builds, installs and prepares text recognition
+scripts/build_app.sh                    # only makes build/Universal Viewer.app
 scripts/build_extension.sh              # makes build/universal-viewer.vsix
 scripts/test_extension.sh               # tests it in a temporary VS Code
 .build/debug/uview FILE...              # prints each file's real type as JSON
