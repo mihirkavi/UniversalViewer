@@ -14,8 +14,11 @@ exports.run = async () => {
       ['notes.dat', 'plain words\n', 'vscode.open', 'text'],
       ['a.txt', 'hello\n', 'vscode.open', 'text'],
       ['a.txt', 'hello\n', 'universalViewer.open', 'text'],
-      ['a.md', '# Title\n', 'universalViewer.open', 'vscode.markdown.preview.editor'],
-      ['a.csv', 'a,b\n1,2\n', 'universalViewer.open', 'fileViewers.option'],
+      ['a.md', '# Title\n', 'universalViewer.open', 'universalViewer.any'],
+      ['a.csv', 'a,b\n1,2\n', 'universalViewer.open', 'universalViewer.any'],
+      ['a.json', '{"a":[{"b":1}]}', 'universalViewer.open', 'universalViewer.any'],
+      ['bad.json', '{', 'universalViewer.open', 'text'],
+      ['book.xlsx', fs.readFileSync(path.join(__dirname, '../../Tests/ViewerCoreTests/Fixtures/fleet.xlsx')), 'vscode.open', 'universalViewer.view'],
       ['pic.png', png, 'universalViewer.open', 'imagePreview.previewEditor'],
       ['wrong.zip', png, 'universalViewer.open', 'universalViewer.any'],
       ['a.zip', Buffer.concat([Buffer.from([0x50, 0x4b, 5, 6]), Buffer.alloc(18)]), 'universalViewer.open', 'fileViewers.preview'],
@@ -52,6 +55,13 @@ exports.run = async () => {
     await assert.rejects(api.pdfPage(root, pdf, 3, 400));
     await assert.rejects(api.pdfSizes(root, path.join(dir, 'a.bin')));
     lines.push('ok   PDF page sizes and pictures');
+    const sheet = await api.viewData(root, path.join(dir, 'book.xlsx'));
+    assert.deepEqual([sheet.view, sheet.sheets, sheet.rows[0]], ['table', ['Fleet', 'Old & gone'], ['2', 'Ospréy', '2026-12-27', '13%', '$1,234,567.89']]);
+    assert.equal((await api.viewData(root, path.join(dir, 'book.xlsx'), 'table', 1)).columns[0], 'A');
+    assert.equal((await api.viewData(root, path.join(dir, 'a.json'), 'tree')).tree[0][0], 'a');
+    await assert.rejects(api.viewData(root, path.join(dir, 'a.txt')));
+    assert.match(await vscode.commands.executeCommand('markdown.api.render', (await api.viewData(root, path.join(dir, 'a.csv'), 'document')).text), /<table/);
+    lines.push('ok   document, table, tree and JSON data');
   } catch (error) { lines.push('FAIL ' + error.stack); }
   fs.writeFileSync(process.env.UV_RESULT, lines.join('\n') + '\n');
   if (lines.some(l => l.startsWith('FAIL'))) throw new Error('tests failed');

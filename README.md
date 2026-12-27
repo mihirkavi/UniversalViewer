@@ -9,7 +9,7 @@ A small, fast, read-only Mac app that opens any file or folder. It identifies fi
 
 Both use the same core, so a person and an agent get the same answer.
 
-**Status:** 0.4.0, early. App and VS Code extension run on this Mac (macOS 14 or newer); not signed for distribution. Compared with the original idea in Manifest on 2026-12-27; see "Where this is going".
+**Status:** 0.5.0, early. App and VS Code extension run on this Mac (macOS 14 or newer); not signed for distribution. Compared with the original idea in Manifest on 2026-12-27; see "Where this is going".
 
 ## Where this is going
 
@@ -29,6 +29,8 @@ The original idea is larger than a viewer: **the same information, shown in what
 
 `uview mcp` serves three read-only tools over MCP: `find_files`, `read_file` (text from code, PDF, scanned PDF, Word, Excel, PowerPoint, Pages, Numbers, Keynote, RTF; pictures as images; hex for the rest) and `show_file`, which opens a file in the app for the person. Registered on this Mac with Claude Code and Codex:
 
+`read_file` takes `view` (`document`, `table`, `tree`, `json`) and `sheet` (name or number) for Excel, CSV, TSV, JSON and Markdown. Tables are tab-separated with exact values; the first reply lists what the view leaves out.
+
 ```sh
 claude mcp add --scope user universal-viewer -- "/Applications/Universal Viewer.app/Contents/Helpers/uview" mcp
 codex mcp add universal-viewer -- "/Applications/Universal Viewer.app/Contents/Helpers/uview" mcp
@@ -47,13 +49,15 @@ Thumbnail gallery, folder sidebar, ⌘K to find a file as you type, back and for
 | Folders | Thumbnail gallery and sidebar tree |
 | Markdown | Drawn as a page in the same look as the VS Code preview theme. Text shows the source. Over 512 KB opens as text. Pictures show as their description. |
 | Text, code, JSON, XML, HTML source | Text view with find, and colours for code up to 512 KB. First 4 MB of larger files |
-| CSV, TSV | Table. Up to 4 MB or 50,000 rows |
+| CSV, TSV | Table first; also document, tree and JSON. The table shows the first 4 MB of a larger file |
+| Excel (xlsx, xlsm) | Table first, with sheet tabs, dates and number formats; also document, tree, JSON and Quick Look. Charts, pictures, comments and hidden or merged cells are named in the status line, not drawn |
+| JSON, JSON Lines | Text first; also document, table and tree |
 | Images, camera RAW, SVG | ImageIO, decoded at up to 4,096 px; SVG through AppKit |
 | PDF | PDFKit |
 | Audio, video | AVFoundation. Formats macOS can't play (such as MKV) won't play here either |
 | ZIP | List of contents, never extracted to disk |
 | Fonts | Type specimen |
-| Word, Excel, PowerPoint, iWork, RTF, EPUB, 3D | macOS Quick Look, as far as it supports the format |
+| Word, PowerPoint, older Excel, iWork, RTF, EPUB, 3D | macOS Quick Look, as far as it supports the format |
 | Everything else | Hex view at any size |
 
 **View** (⌘1 to ⌘4) switches any file between Auto, Text, Hex and Quick Look.

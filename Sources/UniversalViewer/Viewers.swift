@@ -7,18 +7,37 @@ import ViewerCore
 
 /// What was read from disk, ready to be drawn.
 enum Content: @unchecked Sendable {
-    case folder([FolderItem]), text(DecodedText, [SyntaxToken]), document(NSAttributedString, note: String, whole: String?), table(DelimitedTable), image(CGImage, width: Int, height: Int)
+    case folder([FolderItem]), text(DecodedText, [SyntaxToken]), document(NSAttributedString, note: String, whole: String?), image(CGImage, width: Int, height: Int)
+    case sheet(StructuredFile), tree(StructuredFile), written(StructuredFile, FileView, NSAttributedString?, String, isCut: Bool)
     case archive(ZipArchive), hex(HexDump), pdf, media, font, vector, quickLook
 
     static func load(_ url: URL, mode: ViewMode) async throws -> (FileIdentity, Content) {
         try await Task.detached(priority: .userInitiated) {
             let id = try FileIdentifier.identify(url)
             if id.kind == .folder { return (id, .folder(try FolderListing.items(in: url))) }
+            if let view = mode.view ?? (mode == .automatic && opensAsTable(id) ? .table : nil) {
+                // A table opens as fast as before by reading the first 4 MB of a huge CSV; Excel sheets are read one at a time.
+                let limit = id.kind == .table ? TextDecoder.displayLimit : StructuredFile.textLimit
+                if let file = shapes.value(for: url, make: { StructuredFile(url: url, identity: id, limit: limit) }), file.views.contains(view) {
+                    switch view {
+                    case .table:
+                        _ = file.table(0) // read here, not on the main thread
+                        return (id, .sheet(file))
+                    case .tree:
+                        _ = file.value()
+                        return (id, .tree(file))
+                    case .document where id.mediaType == "text/markdown": break // drawn from the source below
+                    case .document, .json:
+                        let (text, isCut) = file.text(view, rows: 200, limit: view == .json ? TextDecoder.displayLimit : MarkdownText.limit - 4096)
+                        return (id, .written(file, view, view == .document ? MarkdownText.build(text)?.text : nil, text, isCut: isCut))
+                    }
+                } else if mode != .automatic { throw ViewProblem(errorDescription: "The content is damaged or too large for this view. Try Text or Hex.") }
+            }
             switch mode {
             case .text: return (id, styled(try TextDecoder.read(url), url))
             case .hex: return (id, .hex(try HexDump(url: url)))
             case .quickLook: return (id, .quickLook)
-            case .automatic: break
+            case .automatic, .document, .table, .tree, .json: break
             }
             switch id.kind {
             case .folder, .document: return (id, .quickLook)
@@ -30,12 +49,7 @@ enum Content: @unchecked Sendable {
                     return (id, .document(drawn.text, note: [text.encodingName, drawn.note].compactMap { $0 }.joined(separator: "  ·  "), whole: opening == nil ? nil : text.string))
                 }
                 return (id, styled(text, url))
-            case .table:
-                let text = try TextDecoder.read(url)
-                let tab: Character? = id.mediaType == "text/tab-separated-values" ? "\t" : nil
-                let table = DelimitedTable(text: text.string, delimiter: tab, isCut: text.isTruncated)
-                // A file with thousands of columns is not a usable grid.
-                return (id, table.columnCount <= 500 ? .table(table) : .text(text, []))
+            case .table: return (id, .text(try TextDecoder.read(url), []))
             case .image: return (id, id.mediaType == "image/svg+xml" ? .vector : try image(url))
             case .archive:
                 if let zip = try? ZipArchive(url: url) { return (id, .archive(zip)) }
@@ -47,6 +61,11 @@ enum Content: @unchecked Sendable {
             }
         }.value
     }
+
+    static let shapes = ReadCache<StructuredFile>(capacity: 1)
+    struct ViewProblem: LocalizedError { let errorDescription: String? }
+
+    static func opensAsTable(_ id: FileIdentity) -> Bool { id.kind == .table || id.mediaType.hasSuffix("spreadsheetml.sheet") }
 
     private static func styled(_ text: DecodedText, _ url: URL) -> Content {
         .text(text, SyntaxScanner(fileName: url.lastPathComponent)?.scan(text.string) ?? [])
@@ -66,7 +85,7 @@ enum Content: @unchecked Sendable {
 }
 
 @MainActor
-func makeView(for content: Content, url: URL, onOpen: @escaping (URL) -> Void) -> (view: NSView, note: String?) {
+func makeView(for content: Content, url: URL, onOpen: @escaping (URL) -> Void, onNote: @escaping (String?) -> Void) -> (view: NSView, note: String?) {
     switch content {
     case .folder(let items):
         let note = items.count == 1 ? "1 item" : "\(items.count.formatted()) items"
@@ -77,15 +96,15 @@ func makeView(for content: Content, url: URL, onOpen: @escaping (URL) -> Void) -
         let view = textView("", attributed: text, isReading: true)
         if let whole { addRest(of: whole, to: view) }
         return (view, note)
-    case .table(let table):
-        let header = table.rows.first ?? []
-        let columns = (0..<table.columnCount).map { $0 < header.count ? header[$0] : "" }
-        let body = Array(table.rows.dropFirst())
-        let view = GridView(columns: columns, kind: .data, rowCount: body.count) { r, c in
-            // Cells are one line high, so show line breaks instead of hiding what follows them.
-            c < body[r].count ? body[r][c].split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).joined(separator: " ↵ ") : ""
-        }
-        return (view, "\(body.count.formatted()) rows" + (table.isTruncated ? " shown, more in the file" : ""))
+    case .sheet(let file):
+        let view = SheetView(file: file, onNote: onNote)
+        return (view, view.note)
+    case .tree(let file): return (TreeView(file.value()), join(file.notes(.tree)))
+    case .written(let file, let view, let drawn, let text, let isCut):
+        let notes = file.notes(view) + (isCut ? ["Showing the first part"] : [])
+        guard let drawn else { return (textView(text, tokens: SyntaxScanner(fileName: view == .json ? "x.json" : "x.md")?.scan(text) ?? []), join(notes)) }
+        let widest = file.tableNames.indices.prefix(20).map { file.table($0)?.columns.count ?? 0 }.max() ?? 0
+        return (textView("", attributed: drawn, isReading: true, columnWidth: min(1400, max(Look.columnWidth, CGFloat(widest) * 120))), join(notes))
     case .archive(let zip):
         let size = { (n: UInt64) in ByteCountFormatter.string(fromByteCount: Int64(clamping: n), countStyle: .file) }
         let view = GridView(columns: ["Name", "Size", "Compressed"], kind: .list(widths: [480, 110, 110]), rowCount: zip.entries.count) { r, c in
@@ -119,6 +138,8 @@ func makeView(for content: Content, url: URL, onOpen: @escaping (URL) -> Void) -
     case .quickLook: return (quickLook(url), nil)
     }
 }
+
+func join(_ notes: [String]) -> String? { notes.isEmpty ? nil : notes.joined(separator: "  ·  ") }
 
 @MainActor func stopViewer(_ view: NSView) {
     (view as? AVPlayerView)?.player?.pause()
@@ -164,13 +185,15 @@ func makeView(for content: Content, url: URL, onOpen: @escaping (URL) -> Void) -
     }
 }
 
-@MainActor private func textView(_ string: String, tokens: [SyntaxToken] = [], attributed: NSAttributedString? = nil, isReading: Bool = false) -> NSView {
+@MainActor private func textView(_ string: String, tokens: [SyntaxToken] = [], attributed: NSAttributedString? = nil, isReading: Bool = false,
+                                 columnWidth: CGFloat = Look.columnWidth) -> NSView {
     let scroll = NSTextView.scrollableTextView()
     let storage = NSTextStorage(), layout = PageLayoutManager(), container = NSTextContainer(size: NSSize(width: 0, height: CGFloat.greatestFiniteMagnitude))
     storage.addLayoutManager(layout)
     layout.addTextContainer(container)
     let text = PageTextView(frame: scroll.bounds, textContainer: container)
     text.isReading = isReading
+    text.columnWidth = columnWidth
     text.minSize = .zero
     text.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude)
     text.isVerticallyResizable = true
@@ -219,9 +242,9 @@ private final class PageLayoutManager: NSLayoutManager {
 
 /// Text with page margins. Documents keep a readable column in the middle; code uses the full width.
 private final class PageTextView: NSTextView {
-    var isReading = false
+    var isReading = false, columnWidth = Look.columnWidth
     override func setFrameSize(_ size: NSSize) {
-        let side = isReading ? max(Look.margin, (size.width - Look.columnWidth) / 2) : Look.margin - 8
+        let side = isReading ? max(Look.margin, (size.width - columnWidth) / 2) : Look.margin - 8
         let inset = NSSize(width: side.rounded(), height: isReading ? 56 : 28)
         if textContainerInset != inset { textContainerInset = inset }
         super.setFrameSize(size)
@@ -262,36 +285,37 @@ private final class PageTextView: NSTextView {
 /// A table that asks for only the cells on screen, used for CSV, archives and hex.
 @MainActor
 final class GridView: NSScrollView, NSTableViewDataSource, NSTableViewDelegate {
-    enum Kind { case data, list(widths: [CGFloat]), bytes(widths: [CGFloat]) }
+    /// `sheet` starts with a column of row numbers from the file.
+    enum Kind { case sheet(numeric: [Bool]), list(widths: [CGFloat]), bytes(widths: [CGFloat]) }
     private let table = CopyTable()
     private let rows: Int
     private let value: (Int, Int) -> String
-    private let cellFont: NSFont, isBytes: Bool
+    private let cellFont: NSFont, isBytes: Bool, isSheet: Bool
     private var alignments: [NSTextAlignment]
 
     init(columns: [String], kind: Kind, rowCount: Int, value: @escaping (Int, Int) -> String) {
         rows = rowCount
         self.value = value
         var widths: [CGFloat] = []
+        alignments = columns.map { _ in .left }
         switch kind {
-        case .bytes(let fixed): (widths, isBytes, cellFont) = (fixed, true, Look.mono(13))
-        case .list(let fixed): (widths, isBytes, cellFont) = (fixed, false, Look.digits(14))
-        case .data: (isBytes, cellFont) = (false, Look.digits(14))
-        }
-        alignments = columns.indices.map { if case .list = kind, $0 > 0 { .right } else { .left } }
-        if case .data = kind {
-            // The first rows are enough to choose a width and to see which columns hold numbers.
-            let sample = 0..<min(rowCount, 40)
+        case .bytes(let fixed): (widths, isBytes, isSheet, cellFont) = (fixed, true, false, Look.mono(13))
+        case .list(let fixed):
+            (widths, isBytes, isSheet, cellFont) = (fixed, false, false, Look.digits(14))
+            for c in columns.indices.dropFirst() { alignments[c] = .right }
+        case .sheet(let numeric):
+            (isBytes, isSheet, cellFont) = (false, true, Look.digits(14))
+            alignments = numeric.map { $0 ? .right : .left }
+            // The first rows are enough to choose a width.
             for c in columns.indices {
-                let cells = sample.map { value($0, c) }.filter { !$0.isEmpty }
-                widths.append(min(360, max(84, CGFloat(cells.reduce(columns[c].count) { max($0, $1.count) }) * 8.2 + 28)))
-                if !cells.isEmpty, cells.allSatisfy({ Double($0.replacingOccurrences(of: ",", with: "")) != nil }) { alignments[c] = .right }
+                let widest = (0..<min(rowCount, 40)).reduce(columns[c].count) { max($0, value($1, c).count) }
+                widths.append(c == 0 ? CGFloat(max(3, value(max(0, rowCount - 1), 0).count)) * 8 + 12 : min(360, max(84, CGFloat(widest) * 8.2 + 28)))
             }
         }
         super.init(frame: .zero)
         for (i, title) in columns.enumerated() {
             let column = NSTableColumn(identifier: .init(String(i)))
-            column.headerCell = HeaderCell(textCell: title.isEmpty ? "Column \(i + 1)" : title)
+            column.headerCell = HeaderCell(textCell: title)
             column.headerCell.alignment = alignments[i]
             column.width = widths[i]
             column.minWidth = 40
@@ -306,7 +330,8 @@ final class GridView: NSScrollView, NSTableViewDataSource, NSTableViewDelegate {
         table.rowHeight = isBytes ? 24 : 37
         table.usesAutomaticRowHeights = false
         table.headerView = NSTableHeaderView(frame: NSRect(x: 0, y: 0, width: 100, height: 38))
-        table.rowText = { r in (0..<columns.count).map { value(r, $0) }.joined(separator: "\t") }
+        let firstCopied = isSheet ? 1 : 0
+        table.rowText = { r in (firstCopied..<max(firstCopied, columns.count)).map { value(r, $0) }.joined(separator: "\t") }
         table.dataSource = self
         table.delegate = self
         documentView = table
@@ -328,12 +353,12 @@ final class GridView: NSScrollView, NSTableViewDataSource, NSTableViewDelegate {
         guard let field = cell.textField else { return cell }
         field.stringValue = value(row, index)
         field.alignment = alignments[index]
-        field.textColor = isBytes && index == 0 ? Look.quiet : Look.ink
+        field.textColor = (isBytes || isSheet) && index == 0 ? Look.quiet : Look.ink
         return cell
     }
 }
 
-private final class CenteredCell: NSTableCellView {
+final class CenteredCell: NSTableCellView {
     init(font: NSFont) {
         super.init(frame: .zero)
         let f = NSTextField(labelWithString: "")
@@ -354,7 +379,7 @@ private final class CenteredCell: NSTableCellView {
 }
 
 /// Small bold grey titles over one heavy rule.
-private final class HeaderCell: NSTableHeaderCell {
+final class HeaderCell: NSTableHeaderCell {
     override func draw(withFrame frame: NSRect, in view: NSView) {
         Look.page.setFill()
         frame.fill()
@@ -394,7 +419,7 @@ func renderToPNG(_ url: URL, output: URL) async {
     let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: height), styleMask: [.titled], backing: .buffered, defer: false)
     window.contentViewController = controller
     window.setContentSize(NSSize(width: 900, height: height))
-    controller.show(url, mode: .automatic)
+    controller.show(url, mode: ViewMode.allCases.first { $0.shortTitle.lowercased() == ProcessInfo.processInfo.environment["RENDER_MODE"] } ?? .automatic)
     await controller.finishLoading()
     try? await Task.sleep(for: .milliseconds(Int(ProcessInfo.processInfo.environment["RENDER_WAIT_MS"] ?? "") ?? 700))
     let view = controller.view

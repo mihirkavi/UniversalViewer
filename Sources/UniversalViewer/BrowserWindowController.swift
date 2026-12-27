@@ -2,13 +2,23 @@ import AppKit
 import ViewerCore
 
 enum ViewMode: Int, CaseIterable {
-    case automatic, text, hex, quickLook
-    var title: String { ["Best View", "as Text", "as Hex", "with Quick Look"][rawValue] }
-    var shortTitle: String { ["Auto", "Text", "Hex", "Quick Look"][rawValue] }
+    case automatic, document, table, tree, json, text, hex, quickLook
+    var title: String { ["Best View", "as Document", "as Table", "as Tree", "as JSON", "as Text", "as Hex", "with Quick Look"][rawValue] }
+    var shortTitle: String { ["Auto", "Document", "Table", "Tree", "JSON", "Text", "Hex", "Quick Look"][rawValue] }
+    /// The view of the content this stands for, if it is one.
+    var view: FileView? { [.document: .document, .table: .table, .tree: .tree, .json: .json][self] }
+
+    /// The buttons for a file, and the one that is on when it opens. Every other way stays in the View menu.
+    static func choices(for id: FileIdentity, _ url: URL) -> (modes: [ViewMode], first: ViewMode) {
+        guard StructuredFile.supports(id, url) else { return ([.automatic, .text, .hex, .quickLook], .automatic) }
+        let isExcel = id.kind == .document
+        return ([.document, .table, .tree, .json, isExcel ? .quickLook : .text],
+                Content.opensAsTable(id) ? .table : id.mediaType == "text/markdown" ? .document : .text)
+    }
 }
 
 @MainActor
-final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSToolbarDelegate {
+final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSToolbarDelegate, NSMenuItemValidation {
     private(set) var root: URL?
     var onClose: ((BrowserWindowController) -> Void)?
 
@@ -19,7 +29,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSToo
     private let history = NSSegmentedControl(images: [NSImage(systemSymbolName: "chevron.left", accessibilityDescription: "Back")!,
                                                       NSImage(systemSymbolName: "chevron.right", accessibilityDescription: "Forward")!],
                                              trackingMode: .momentary, target: nil, action: nil)
-    private var visited: [URL] = [], position = -1
+    private var visited: [URL] = [], position = -1, offered: [ViewMode] = []
     private var index: FileIndex?
     private var searchPanel: SearchPanel?
 
@@ -42,9 +52,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSToo
         window.delegate = self
         window.tabbingMode = .preferred
 
-        modes.segmentCount = ViewMode.allCases.count
-        for mode in ViewMode.allCases { modes.setLabel(mode.shortTitle, forSegment: mode.rawValue) }
-        modes.selectedSegment = 0
+        offer([.automatic, .text, .hex, .quickLook], .automatic)
         modes.target = self
         modes.action = #selector(segmentChanged(_:))
         modes.setAccessibilityLabel("View file as")
@@ -125,15 +133,32 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSToo
         updateHistory()
         window?.title = url.lastPathComponent
         window?.representedURL = url
-        modes.selectedSegment = 0
+        let choices = (try? FileIdentifier.identify(url)).map { ViewMode.choices(for: $0, url) }
+        offer(choices?.modes ?? [.automatic, .text, .hex, .quickLook], choices?.first ?? .automatic)
         detail.show(url, mode: .automatic)
     }
 
-    @objc private func segmentChanged(_ sender: NSSegmentedControl) { setMode(sender.selectedSegment) }
-    @objc func chooseMode(_ sender: NSMenuItem) { setMode(sender.tag) }
-    private func setMode(_ index: Int) {
-        guard let mode = ViewMode(rawValue: index), let url = detail.url else { return }
-        modes.selectedSegment = index
+    private func offer(_ modes: [ViewMode], _ chosen: ViewMode) {
+        if offered != modes {
+            offered = modes
+            self.modes.segmentCount = modes.count
+            for (i, mode) in modes.enumerated() { self.modes.setLabel(mode.shortTitle, forSegment: i); self.modes.setWidth(0, forSegment: i) }
+            self.modes.sizeToFit()
+        }
+        self.modes.selectedSegment = modes.firstIndex(of: chosen) ?? -1
+    }
+
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        guard item.action == #selector(chooseMode(_:)), let mode = ViewMode(rawValue: item.tag) else { return true }
+        return detail.url != nil && (mode.view == nil || offered.contains(mode))
+    }
+
+    @objc private func segmentChanged(_ sender: NSSegmentedControl) { setMode(offered[sender.selectedSegment]) }
+    @objc func chooseMode(_ sender: NSMenuItem) { ViewMode(rawValue: sender.tag).map(setMode) }
+    private func setMode(_ mode: ViewMode) {
+        guard let url = detail.url else { return }
+        modes.selectedSegment = offered.firstIndex(of: mode) ?? -1
+        if mode == .automatic, !offered.contains(.automatic) { return display(url) }
         detail.show(url, mode: mode)
     }
 

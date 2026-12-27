@@ -2,7 +2,7 @@
 
 The first four come from the original idea in Manifest.
 
-1. Same content, any view: switch CSV, TSV, JSON, Markdown and Excel between document, table, tree and JSON, in the app and as a `view` option in `read_file`. Done when each switch works without converting a file and names anything it leaves out.
+1. Views for Numbers files, as for Excel. (Done for Excel, CSV, TSV, JSON and Markdown in 0.5.0.)
 2. Folder map: export an MD or CSV list of a folder with each file's path, real type and links. Export only; never written into the folder by itself.
 3. Search by meaning, on this Mac only, with the source location in every result.
 4. Permissions and encryption for files and sections. Needs a decision first: who is being kept out, given that agents run as the same user?
@@ -18,5 +18,5 @@ The first four come from the original idea in Manifest.
 14. Try real scans: photos of paper, handwriting, sideways pages, other languages.
 15. Try older iWork files (before 2014 they had another format), long Numbers sheets, dates and formatted cells.
 16. Select and search text in PDFs inside VS Code.
-17. Spreadsheets in VS Code in the table look, instead of the plain Quick Look page.
-18. Pictures inside Markdown files.
+17. Pictures inside Markdown files.
+18. Check the Excel reader against files saved by Excel, Numbers and Google Sheets. So far it has only seen made-up ones.

@@ -12,18 +12,54 @@ public enum FileReader {
         public let picture: Data?
         /// Byte offset of the next part, or nil at the end.
         public let nextOffset: Int64?
+        /// What the view leaves out.
+        public var notes: [String] = []
     }
 
     private static let pdfs = ReadCache<PDFReader>()
     private static let documents = ReadCache<String>()
+    private static let structures = ReadCache<Views>(capacity: 2)
+
+    /// A file with a shape, and the views of it already written out, so reading on in parts costs nothing.
+    private final class Views: @unchecked Sendable {
+        let file: StructuredFile
+        private let lock = NSLock()
+        private var written: [(key: String, text: String)] = []
+        init(_ file: StructuredFile) { self.file = file }
+        func text(_ view: FileView, _ sheet: Int?) -> String {
+            lock.withLock {
+                let key = "\(view) \(sheet ?? -1)"
+                if let done = written.first(where: { $0.key == key }) { return done.text }
+                let new = file.text(view, sheet: sheet).text
+                written.append((key, new))
+                if written.count > 4 { written.removeFirst() }
+                return new
+            }
+        }
+    }
+
+    public struct ViewError: LocalizedError { public let errorDescription: String? }
 
     public static let defaultLimit = 64 * 1024
     public static let maxLimit = 1024 * 1024
 
     /// `offset` and `limit` are bytes: of the file for plain text and binary data, of the extracted text for documents.
     /// `page` picks one page of a PDF, counted from 1.
-    public static func read(_ url: URL, offset: Int64 = 0, limit: Int = defaultLimit, page: Int? = nil) throws -> Reading {
+    /// `view` shows Excel, CSV, TSV, JSON and Markdown as a document, table, tree or JSON; `sheet` picks one sheet or table by name or number.
+    public static func read(_ url: URL, offset: Int64 = 0, limit: Int = defaultLimit, page: Int? = nil,
+                            view: FileView? = nil, sheet: String? = nil) throws -> Reading {
         let id = try FileIdentifier.identify(url)
+        let isExcel = id.mediaType.hasSuffix("spreadsheetml.sheet")
+        if view != nil || sheet != nil || isExcel {
+            if let shape = structures.value(for: url, make: { StructuredFile(url: url, identity: id).map(Views.init) }) {
+                return try structured(shape, id, max(0, offset), min(max(16, limit), maxLimit), view ?? .table, sheet)
+            }
+            if !isExcel || view != nil {
+                throw ViewError(errorDescription: StructuredFile.supports(id, url)
+                    ? "This file is damaged or too large to take apart, so it has no other views. Read it without view or sheet."
+                    : "Only Excel, CSV, TSV, JSON and Markdown files have views and sheets. Read this one without them.")
+            }
+        }
         let offset = min(max(0, offset), 1 << 50), limit = min(max(16, limit), maxLimit)
         func extracted(_ text: String) -> Reading {
             let (part, next) = slice(text, offset: offset, limit: limit)
@@ -63,6 +99,18 @@ public enum FileReader {
         case .media, .font, .hex: break
         }
         return try hex(url, id, offset, limit)
+    }
+
+    private static func structured(_ shape: Views, _ id: FileIdentity, _ offset: Int64, _ limit: Int, _ view: FileView, _ sheet: String?) throws -> Reading {
+        let names = shape.file.tableNames
+        guard shape.file.views.contains(view) else { throw ViewError(errorDescription: "There is no table in this file. It has: " + shape.file.views.map(\.rawValue).joined(separator: ", ")) }
+        var index: Int?
+        if let sheet {
+            index = shape.file.tableIndex(sheet)
+            if index == nil { throw ViewError(errorDescription: names.isEmpty ? "This file has no tables." : "No sheet or table is called \"\(sheet)\". There are: " + names.prefix(50).joined(separator: ", ")) }
+        }
+        let (part, next) = slice(shape.text(view, index), offset: offset, limit: limit)
+        return Reading(identity: id, text: part, picture: nil, nextOffset: next, notes: offset == 0 ? shape.file.notes(view, sheet: index) : [])
     }
 
     // MARK: Plain files
@@ -137,7 +185,6 @@ public enum FileReader {
     }
 
     private static func officeText(_ url: URL, _ id: FileIdentity) -> String? {
-        if id.mediaType.hasSuffix("spreadsheetml.sheet") { return OfficeXML.workbook(url) }
         if id.mediaType.hasSuffix("presentationml.presentation") { return OfficeXML.slides(url) }
         if ["pages", "numbers", "key"].contains(url.pathExtension.lowercased()), let text = IWork(url)?.text { return text }
         let types: [String: NSAttributedString.DocumentType] = [

@@ -6,6 +6,8 @@ let usage = """
 usage: uview FILE...                         what each file really is, as JSON
        uview find WORDS... [--in FOLDER]     find files by name, best match first
        uview read FILE [--offset N] [--page N]   the file as text (documents, PDFs and scans included)
+       uview read FILE --view document|table|tree|json [--sheet NAME]   Excel, CSV, JSON, Markdown
+       uview view FILE [--view V] [--sheet N]   one view as data for a program, as JSON
        uview pages FILE                      the page sizes of a PDF, as JSON
        uview render FILE PAGE WIDTH          one PDF page as a PNG, on standard output
        uview show FILE                       open it in the Universal Viewer app
@@ -41,12 +43,19 @@ case "find":
 case "read":
     let offset = option("--offset").flatMap(Int64.init) ?? 0
     let page = option("--page").flatMap { Int($0) }
-    guard words.count == 2 else { fail(usage, 2) }
+    let sheet = option("--sheet"), name = option("--view"), view = name.flatMap(FileView.init)
+    guard words.count == 2, name == nil || view != nil else { fail(usage, 2) }
     do {
-        let reading = try FileReader.read(URL(fileURLWithPath: words[1]), offset: offset, page: page)
+        let reading = try FileReader.read(URL(fileURLWithPath: words[1]), offset: offset, page: page, view: view, sheet: sheet)
+        if !reading.notes.isEmpty { FileHandle.standardError.write(Data((reading.notes.joined(separator: "\n") + "\n").utf8)) }
         print(reading.text)
         if let next = reading.nextOffset { FileHandle.standardError.write(Data("more: --offset \(next)\n".utf8)) }
     } catch { fail(error.localizedDescription) }
+case "view":
+    let sheet = option("--sheet").flatMap { Int($0) }, view = option("--view").flatMap(FileView.init)
+    guard words.count == 2 else { fail(usage, 2) }
+    guard let data = ViewData.make(URL(fileURLWithPath: words[1]), view: view, sheet: sheet) else { fail("This file has no other views.") }
+    FileHandle.standardOutput.write(data)
 case "prepare": FileReader.prepare()
 case "pages":
     guard words.count == 2 else { fail(usage, 2) }

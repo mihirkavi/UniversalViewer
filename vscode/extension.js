@@ -9,6 +9,7 @@ const { execFile } = require('child_process');
 
 const APP_ID = 'com.mihirkavishwar.universalviewer';
 const PAGE = 16 * 1024;
+const CLIENT = readFileSync(path.join(__dirname, 'view.client.js'), 'utf8');
 const LOOK = readFileSync(path.join(__dirname, 'look.css'), 'utf8');
 const MAC_VIEWER = 'mihirkavishwar.file-viewers';
 const BUILT_IN_IMAGES = new Set(['.png', '.jpg', '.jpeg', '.jpe', '.gif', '.bmp', '.ico', '.webp', '.avif']);
@@ -24,6 +25,9 @@ async function identify(extensionPath, file) {
 }
 
 const tool = extensionPath => path.join(extensionPath, 'bin', 'uview');
+/** One view of an Excel, CSV, TSV, JSON or Markdown file, as data. Rejects for any other file. */
+const viewData = async (extensionPath, file, view, sheet) => JSON.parse(await run(tool(extensionPath),
+  ['view', file, ...(view ? ['--view', view] : []), ...(Number.isInteger(sheet) ? ['--sheet', String(sheet)] : [])]));
 const pdfSizes = async (extensionPath, file) => JSON.parse(await run(tool(extensionPath), ['pages', file]));
 const pdfPage = (extensionPath, file, number, width) => run(tool(extensionPath), ['render', file, String(number), String(width)], 'buffer');
 
@@ -44,6 +48,7 @@ function editorFor(identity, file) {
   if (identity.nameMismatch) return null; // other viewers trust the name, which is wrong
   if (identity.kind === 'image' && BUILT_IN_IMAGES.has(ending)) return 'imagePreview.previewEditor';
   if (ending === '.svg') return 'default';
+  if (identity.mediaType.endsWith('spreadsheetml.sheet') && vscode.extensions.getExtension(MAC_VIEWER)) return 'fileViewers.option'; // unreadable here
   return macViewerHandles(file) ? 'fileViewers.preview' : null;
 }
 
@@ -99,6 +104,80 @@ addEventListener('message',e=>{p=e.data;$('hex').textContent=p.error||p.text;$('
 $('at').textContent=p.error?'':'page '+(p.start/${PAGE}+1).toLocaleString()+' of '+(p.last/${PAGE}+1).toLocaleString();scrollTo(0,0)});
 ask(0);
 </script></body></html>`;
+}
+
+/** The same content as a document, table, tree or JSON. */
+function viewHtml(name, isText) {
+  const nonce = crypto.randomBytes(16).toString('hex');
+  return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Universal Viewer</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'">
+<style nonce="${nonce}">
+${LOOK}
+.bar{position:sticky;top:0;left:0;z-index:3;display:flex;gap:10px;align-items:center;height:52px;box-sizing:border-box;padding:0 20px;background:var(--bg);border-bottom:1px solid var(--rule);width:100vw;max-width:100%}
+.bar b{font-weight:600;letter-spacing:-.015em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:60px}
+.bar .space{flex:1}.bar button{white-space:nowrap}
+.views{display:flex;background:var(--chip);border-radius:999px;padding:2px}
+.views button{background:none;padding:7px 13px}.views button[aria-pressed=true]{background:var(--bg);box-shadow:0 1px 3px rgba(0,0,0,.18)}
+select{font:13px/1 var(--sans);color:var(--text);background:var(--surface);border:1px solid var(--rule);border-radius:8px;padding:7px 10px;max-width:200px}
+select:focus-visible,summary:focus-visible{outline:2px solid var(--link);outline-offset:2px}
+#notes{color:var(--quiet);font-size:13px;margin:0;padding:10px 32px 0;position:sticky;left:0;width:calc(100vw - 80px)}
+#out{padding:12px 32px 80px}
+.grid{border-collapse:separate;border-spacing:0;table-layout:fixed;font-size:14px;font-variant-numeric:tabular-nums}
+.grid th{position:sticky;top:52px;z-index:2;background:var(--bg);color:var(--quiet);font-size:12px;font-weight:700;text-align:left;height:38px;box-shadow:inset 0 -2px var(--heavy)}
+.grid th,.grid td{box-sizing:border-box;padding:0 12px 0 0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.grid td{height:37px;border-bottom:1px solid var(--rule)}.grid .num{text-align:right;padding-right:24px}.grid td:first-child{color:var(--quiet)}
+.grid tr.gap td{height:auto;border:0;padding:0}
+.tree{font-size:14px;max-width:1100px}.tree details>div{padding-left:20px}
+.tree summary,.tree p{display:flex;gap:18px;margin:0;padding:7px 0;border-bottom:1px solid var(--rule);color:var(--text);list-style:none}
+.tree summary{cursor:pointer}.tree summary::before{content:'›';width:8px;color:var(--quiet);transition:transform .12s}.tree details[open]>summary::before{transform:rotate(90deg)}
+.tree p{padding-left:26px}.tree b{font-weight:500;flex:0 0 260px;overflow-wrap:anywhere}.tree span{overflow-wrap:anywhere;white-space:pre-wrap;min-width:0}.tree summary span{color:var(--quiet)}
+pre{font:13.5px/1.65 var(--mono);letter-spacing:0;white-space:pre-wrap;overflow-wrap:anywhere;margin:8px 0}
+pre .k{color:#7a4a00}pre .s{color:#b4231a}pre .n{color:#1c4fd6}pre .w{color:#9b2393}
+.vscode-dark pre .k{color:#e5b567}.vscode-dark pre .s{color:#ff8a7a}.vscode-dark pre .n{color:#8fb4ff}.vscode-dark pre .w{color:#ff7ab8}
+.page{max-width:900px;margin:0 auto;font-size:17px;line-height:1.62;padding-top:28px}
+.page h1{font-size:44px;line-height:1.08;letter-spacing:-.035em;margin:0 0 24px}.page h2{font-size:30px;line-height:1.15;letter-spacing:-.025em;margin:56px 0 18px;padding-top:20px;border-top:2px solid var(--heavy)}
+.page h3{font-size:22px;letter-spacing:-.018em;margin:36px 0 12px}.page a{color:var(--link);text-decoration:none}
+.page table{width:100%;border-collapse:collapse;font-size:15px;line-height:1.45;margin:0 0 20px;font-variant-numeric:tabular-nums}
+.page th,.page td{border-bottom:1px solid var(--rule);padding:12px 16px 12px 0;text-align:left;vertical-align:top}
+.page th{font-size:11.5px;letter-spacing:.08em;text-transform:uppercase;color:var(--quiet);border-bottom:2px solid var(--heavy)}
+.page [data-align=right]{text-align:right}.page blockquote{margin:24px 0;padding:2px 0 2px 22px;border-left:3px solid var(--heavy)}
+.page pre{background:var(--surface);border-radius:14px;padding:20px 24px;margin:24px 0}.page code{font-family:var(--mono);font-size:.84em}.page pre code{font-size:inherit}
+.page :not(pre)>code{background:var(--surface);border-radius:6px;padding:.14em .42em}.page hr{border:0;height:1px;background:var(--rule);margin:48px 0}
+</style></head><body><nav class="bar" aria-label="View"><b>${escape(name)}</b><span class="views" id="views"></span><select id="sheets" aria-label="Sheet" hidden></select><span class="space"></span>
+${isText ? '<button id="edit">Edit as Text</button>' : ''}<button id="app">Open in App</button></nav><p id="notes" role="status">Opening…</p><main id="out"></main>
+<script nonce="${nonce}">${CLIENT}</script></body></html>`;
+}
+
+async function showViews(extensionPath, uri, panel, identity) {
+  const file = uri.fsPath, first = await viewData(extensionPath, file); // rejects when the file has no other views
+  let opening = first, latest = 0;
+  const send = async (view, sheet) => {
+    const turn = ++latest;
+    let data;
+    try {
+      data = opening && !view ? opening : await viewData(extensionPath, file, view, sheet);
+      if (data.view === 'document') data.html = await vscode.commands.executeCommand('markdown.api.render', data.text);
+    } catch (error) { data = { error: error.message }; }
+    opening = null;
+    if (turn === latest) panel.webview.postMessage(data); // a slower, older answer must not replace a newer one
+  };
+  // Show changes as they are saved, by a person or an agent.
+  const watcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(vscode.Uri.file(path.dirname(file)), '*'));
+  let later;
+  const changed = changedUri => {
+    if (changedUri.fsPath !== file) return;
+    clearTimeout(later);
+    later = setTimeout(() => panel.webview.postMessage({ changed: true }), 200);
+  };
+  watcher.onDidChange(changed); watcher.onDidCreate(changed);
+  panel.onDidDispose(() => { clearTimeout(later); watcher.dispose(); latest = Infinity; });
+  panel.webview.options = { enableScripts: true, localResourceRoots: [] };
+  panel.webview.onDidReceiveMessage(m => {
+    if (m.type === 'app') return openInApp(uri);
+    if (m.type === 'edit') return vscode.commands.executeCommand('vscode.openWith', uri, 'default', panel.viewColumn);
+    if (m.type === 'view') return send(['document', 'table', 'tree', 'json'].includes(m.view) ? m.view : undefined, m.sheet);
+  });
+  panel.webview.html = viewHtml(path.basename(file), identity.kind !== 'document');
 }
 
 /** PDF pages as pictures, drawn by macOS only when they scroll into view. */
@@ -180,6 +259,10 @@ class Provider {
       panel.webview.html = `<!DOCTYPE html><html lang="en"><body><p role="alert">${escape(error.message)}</p></body></html>`;
       return;
     }
+    if (!identity.nameMismatch && (identity.kind === 'text' || identity.kind === 'table' || identity.mediaType.endsWith('spreadsheetml.sheet'))) {
+      try { return await showViews(this.context.extensionPath, document.uri, panel, identity); }
+      catch { /* no other views, or too damaged for them: carry on below */ }
+    }
     const editor = editorFor(identity, file);
     if (editor) {
       const column = panel.viewColumn;
@@ -221,4 +304,4 @@ function activate(context) {
     vscode.commands.registerCommand('universalViewer.openInApp', uri => { if (target(uri)) return openInApp(target(uri)); }));
 }
 
-module.exports = { activate, deactivate() {}, _test: { editorFor, hexRows, readPage, identify, page, PAGE, pdfSizes, pdfPage, pdfHtml } };
+module.exports = { activate, deactivate() {}, _test: { editorFor, hexRows, readPage, identify, page, PAGE, pdfSizes, pdfPage, pdfHtml, viewData, viewHtml } };

@@ -47,7 +47,8 @@ final class DetailController: NSViewController {
             do {
                 let (identity, content) = try await Content.load(url, mode: mode)
                 guard !Task.isCancelled else { return }
-                let built = makeView(for: content, url: url, onOpen: { [weak self] in self?.onNavigate?($0) })
+                let built = makeView(for: content, url: url, onOpen: { [weak self] in self?.onNavigate?($0) },
+                                     onNote: { [weak self] in self?.status.stringValue = Self.describe(identity, note: $0) })
                 place(built.view)
                 if built.view is GalleryView { view.window?.makeFirstResponder((built.view as? NSScrollView)?.documentView) }
                 status.stringValue = Self.describe(identity, note: built.note)
@@ -71,7 +72,7 @@ final class DetailController: NSViewController {
     private static func describe(_ id: FileIdentity, note: String?) -> String {
         var parts = [id.typeName]
         if id.kind != .folder {
-            parts += [id.mediaType, ByteCountFormatter.string(fromByteCount: id.size, countStyle: .file)]
+            parts += (id.mediaType.count > 40 ? [] : [id.mediaType]) + [ByteCountFormatter.string(fromByteCount: id.size, countStyle: .file)]
         }
         if let note { parts.append(note) }
         if id.nameMismatch { parts.append("⚠︎ The file name says a different type") }
