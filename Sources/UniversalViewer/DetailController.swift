@@ -5,7 +5,10 @@ import ViewerCore
 @MainActor
 final class DetailController: NSViewController {
     private(set) var url: URL?
+    /// A new file or folder for the window.
     var onOpen: ((URL) -> Void)?
+    /// Something inside the folder already open.
+    var onNavigate: ((URL) -> Void)?
     private let container = NSView()
     private let status = NSTextField(labelWithString: "")
     private var loading: Task<Void, Never>?
@@ -31,7 +34,7 @@ final class DetailController: NSViewController {
             status.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 12),
             status.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -12),
             status.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -5)])
-        place(messageView("Open any file or folder", detail: "Drop it here, or press ⌘O."))
+        place(WelcomeView { [weak self] in self?.onOpen?($0) })
     }
 
     func clear() { loading?.cancel(); place(NSView()) }
@@ -39,12 +42,14 @@ final class DetailController: NSViewController {
     func show(_ url: URL, mode: ViewMode) {
         self.url = url
         loading?.cancel()
-        loading = Task {
+        loading = Task { [weak self] in
+            guard let self else { return }
             do {
                 let (identity, content) = try await Content.load(url, mode: mode)
                 guard !Task.isCancelled else { return }
-                let built = makeView(for: content, url: url)
+                let built = makeView(for: content, url: url, onOpen: { [weak self] in self?.onNavigate?($0) })
                 place(built.view)
+                if built.view is GalleryView { view.window?.makeFirstResponder((built.view as? NSScrollView)?.documentView) }
                 status.stringValue = Self.describe(identity, note: built.note)
             } catch {
                 guard !Task.isCancelled else { return }

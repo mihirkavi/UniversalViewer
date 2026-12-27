@@ -1,17 +1,21 @@
+import Compression
 import Foundation
 
 /// Lists a ZIP file from its central directory (PKWARE APPNOTE, ISO/IEC 21320-1), including ZIP64.
-/// It never extracts anything, so a hostile archive cannot write files or expand in memory.
+/// Nothing is ever written to disk. `contents` unpacks one entry in memory, up to a fixed limit.
 public struct ZipArchive: Sendable {
     public struct Entry: Sendable, Equatable {
         public let name: String
         public let size: UInt64
         public let compressedSize: UInt64
         public let isEncrypted: Bool
+        let method: UInt64
+        let offset: UInt64
         public var isFolder: Bool { name.hasSuffix("/") }
     }
     public let entries: [Entry]
     public let isTruncated: Bool
+    private let data: Data
 
     public init(url: URL) throws {
         try self.init(data: Data(contentsOf: url, options: .alwaysMapped))
@@ -37,7 +41,8 @@ public struct ZipArchive: Sendable {
         guard var at = Int(exactly: offset) else { throw corrupt }
         var entries: [Entry] = []
         while entries.count < maxEntries, UInt64(entries.count) < total, data.has([0x50, 0x4B, 0x01, 0x02], at: at) {
-            guard let flags = data.integer(at: at + 8, bytes: 2),
+            guard let flags = data.integer(at: at + 8, bytes: 2), let method = data.integer(at: at + 10, bytes: 2),
+                  var local = data.integer(at: at + 42, bytes: 4),
                   var compressed = data.integer(at: at + 20, bytes: 4), var size = data.integer(at: at + 24, bytes: 4),
                   let nameLength = data.integer(at: at + 28, bytes: 2), let extraLength = data.integer(at: at + 30, bytes: 2),
                   let commentLength = data.integer(at: at + 32, bytes: 2),
@@ -48,15 +53,35 @@ public struct ZipArchive: Sendable {
                 if id == 1 {
                     var p = field + 4
                     if size == 0xFFFF_FFFF, let v = extra.integer(at: p, bytes: 8) { size = v; p += 8 }
-                    if compressed == 0xFFFF_FFFF, let v = extra.integer(at: p, bytes: 8) { compressed = v }
+                    if compressed == 0xFFFF_FFFF, let v = extra.integer(at: p, bytes: 8) { compressed = v; p += 8 }
+                    if local == 0xFFFF_FFFF, let v = extra.integer(at: p, bytes: 8) { local = v }
                 }
                 field += 4 + Int(length)
             }
             let name = String(data: rawName, encoding: .utf8) ?? String(data: rawName, encoding: .windowsCP1252) ?? "?"
-            entries.append(Entry(name: name, size: size, compressedSize: compressed, isEncrypted: flags & 1 == 1))
+            entries.append(Entry(name: name, size: size, compressedSize: compressed, isEncrypted: flags & 1 == 1, method: method, offset: local))
             at += 46 + Int(nameLength) + Int(extraLength) + Int(commentLength)
         }
+        self.data = data
         self.entries = entries
         isTruncated = UInt64(entries.count) < total
+    }
+
+    /// Unpacks one entry in memory. Entries larger than `limit` are refused, whatever size they claim to be.
+    public func contents(of entry: Entry, limit: Int = 64 << 20) -> Data? {
+        guard !entry.isEncrypted, entry.size <= UInt64(limit), let at = Int(exactly: entry.offset),
+              data.has([0x50, 0x4B, 3, 4], at: at), let packedSize = Int(exactly: entry.compressedSize),
+              let name = data.integer(at: at + 26, bytes: 2), let extra = data.integer(at: at + 28, bytes: 2),
+              let packed = data.slice(at: at + 30 + Int(name) + Int(extra), length: packedSize) else { return nil }
+        if entry.method == 0 { return Data(packed) }
+        guard entry.method == 8, entry.size > 0 else { return entry.size == 0 ? Data() : nil }
+        var out = Data(count: Int(entry.size))
+        let written = out.withUnsafeMutableBytes { to in
+            packed.withUnsafeBytes { from in
+                from.isEmpty ? 0 : compression_decode_buffer(to.bindMemory(to: UInt8.self).baseAddress!, to.count,
+                    from.bindMemory(to: UInt8.self).baseAddress!, from.count, nil, COMPRESSION_ZLIB)
+            }
+        }
+        return written == out.count ? out : nil
     }
 }

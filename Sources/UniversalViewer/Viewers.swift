@@ -7,13 +7,13 @@ import ViewerCore
 
 /// What was read from disk, ready to be drawn.
 enum Content: @unchecked Sendable {
-    case folder(Int), text(DecodedText), table(DelimitedTable), image(CGImage, width: Int, height: Int)
+    case folder([FolderItem]), text(DecodedText), table(DelimitedTable), image(CGImage, width: Int, height: Int)
     case archive(ZipArchive), hex(HexDump), pdf, media, font, vector, quickLook
 
     static func load(_ url: URL, mode: ViewMode) async throws -> (FileIdentity, Content) {
         try await Task.detached(priority: .userInitiated) {
             let id = try FileIdentifier.identify(url)
-            if id.kind == .folder { return (id, .folder(try FolderListing.items(in: url).count)) }
+            if id.kind == .folder { return (id, .folder(try FolderListing.items(in: url))) }
             switch mode {
             case .text: return (id, .text(try TextDecoder.read(url)))
             case .hex: return (id, .hex(try HexDump(url: url)))
@@ -55,10 +55,11 @@ enum Content: @unchecked Sendable {
 }
 
 @MainActor
-func makeView(for content: Content, url: URL) -> (view: NSView, note: String?) {
+func makeView(for content: Content, url: URL, onOpen: @escaping (URL) -> Void) -> (view: NSView, note: String?) {
     switch content {
-    case .folder(let count):
-        return (messageView(url.lastPathComponent, detail: count == 1 ? "1 item" : "\(count.formatted()) items"), nil)
+    case .folder(let items):
+        let note = items.count == 1 ? "1 item" : "\(items.count.formatted()) items"
+        return (items.isEmpty ? messageView("This folder is empty", detail: url.lastPathComponent) : GalleryView(items: items, onOpen: onOpen), note)
     case .text(let text):
         return (textView(text.string), text.encodingName + (text.isTruncated ? "  ·  Showing the first 4 MB" : ""))
     case .table(let table):

@@ -2,19 +2,41 @@
 
 A small, fast, read-only Mac app that opens any file or folder. It identifies files by their contents, not just their names, and falls back to a hex view, so every readable file shows something.
 
-**Status:** 0.1.0, first working version. App and VS Code extension run on this Mac (macOS 14 or newer); not signed for distribution. The spec comes from Mihir's description and has not yet been checked against the original idea in Manifest.
+## Principles
+
+1. **Agents can retrieve any file, blazingly fast.**
+2. **People can see the same files, beautifully presented.**
+
+Both use the same core, so a person and an agent get the same answer.
+
+**Status:** 0.2.0, early. App and VS Code extension run on this Mac (macOS 14 or newer); not signed for distribution. The spec comes from Mihir's description and has not yet been checked against the original idea in Manifest.
+
+## For agents
+
+`uview mcp` serves three read-only tools over MCP: `find_files`, `read_file` (text from code, PDF, Word, Excel, PowerPoint, RTF; pictures as images; hex for the rest) and `show_file`, which opens a file in the app for the person. Registered on this Mac with Claude Code and Codex:
+
+```sh
+claude mcp add --scope user universal-viewer -- "/Applications/Universal Viewer.app/Contents/Helpers/uview" mcp
+codex mcp add universal-viewer -- "/Applications/Universal Viewer.app/Contents/Helpers/uview" mcp
+```
+
+Measured 2026-12-27 on an 8 GB Apple silicon Mac, home folder of about 5,800 folders, small sample files: search 6 to 12 ms (median), first search 76 ms, repeat reads up to 1 ms, a read 9 GB into a 10 GB file 0.6 ms, 32 MB of memory.
+
+## For people
+
+Thumbnail gallery, folder sidebar, ⌘K to find a file as you type, back and forward (⌘[ and ⌘]), light and dark.
 
 ## What it shows
 
 | Files | How |
 |---|---|
-| Folders | Sidebar tree, read one level at a time |
+| Folders | Thumbnail gallery and sidebar tree |
 | Text, code, JSON, XML, HTML source | Text view with find. First 4 MB of larger files |
 | CSV, TSV | Table. Up to 4 MB or 50,000 rows |
 | Images, camera RAW, SVG | ImageIO, decoded at up to 4,096 px; SVG through AppKit |
 | PDF | PDFKit |
 | Audio, video | AVFoundation. Formats macOS can't play (such as MKV) won't play here either |
-| ZIP | List of contents, never extracted |
+| ZIP | List of contents, never extracted to disk |
 | Fonts | Type specimen |
 | Word, Excel, PowerPoint, iWork, RTF, EPUB, 3D | macOS Quick Look, as far as it supports the format |
 | Everything else | Hex view at any size |
@@ -39,12 +61,13 @@ scripts/test_extension.sh               # tests it in a temporary VS Code
 ## Layout
 
 - `Sources/ViewerCore`: identification and parsers, no interface code
+- `Sources/ViewerReader`: turns any file into text or a picture for agents
 - `Sources/UniversalViewer`: the Mac app
-- `Sources/uview`: command-line tool
+- `Sources/uview`: command-line tool and MCP server
 - `vscode`: the VS Code extension (see its README)
 - `App`: Info.plist and sandbox permissions
 - `Tests`, `scripts`
 
 ## Privacy
 
-Sandboxed, with read-only access to what you open. The app has no network code. It holds the outgoing-network permission only because macOS's Office previews need it (see `DECISIONS.md`).
+The search index lives in memory only. `uview` runs with the permissions of the agent that starts it, and what it reads goes to that agent. The app is sandboxed, with read-only access to what you open. The app has no network code. It holds the outgoing-network permission only because macOS's Office previews need it (see `DECISIONS.md`).

@@ -7,6 +7,9 @@
 5. Page through text beyond 4 MB.
 6. Safe rendered view for HTML and Markdown, with remote content blocked.
 7. Keyboard and VoiceOver check against WCAG 2.2.
-8. Measure launch time, memory and scrolling, and set budgets.
+8. Measure app launch time and scrolling, and set budgets.
 9. PDF pages inside VS Code (now hex plus a button to the app).
 10. App icon; Developer ID signing and notarization if it will be shared.
+11. Syntax colours for code.
+12. Read text from scans and pictures (OCR), and from Pages, Keynote and Numbers.
+13. Make `Tests/speed/agent_speed.py` fail when a target is missed.

@@ -16,6 +16,12 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSToo
     private let detail = DetailController()
     private let split = NSSplitViewController()
     private let modes = NSSegmentedControl()
+    private let history = NSSegmentedControl(images: [NSImage(systemSymbolName: "chevron.left", accessibilityDescription: "Back")!,
+                                                      NSImage(systemSymbolName: "chevron.right", accessibilityDescription: "Forward")!],
+                                             trackingMode: .momentary, target: nil, action: nil)
+    private var visited: [URL] = [], position = -1
+    private var index: FileIndex?
+    private var searchPanel: SearchPanel?
 
     init() {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1100, height: 720),
@@ -51,19 +57,72 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSToo
         side.isCollapsed = true
         sidebar.onSelect = { [weak self] in self?.show($0) }
         detail.onOpen = { [weak self] in self?.open($0) }
+        detail.onNavigate = { [weak self] in self?.show($0) }
+        history.target = self
+        history.action = #selector(historyClicked(_:))
+        updateHistory()
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
     func open(_ url: URL) {
         root = url
+        visited = []
+        position = -1
+        index = nil
+        NSDocumentController.shared.noteNewRecentDocumentURL(url)
         let isFolder = (try? FileIdentifier.identify(url))?.kind == .folder
         split.splitViewItems[0].isCollapsed = !isFolder
-        if isFolder { sidebar.load(url) }
+        if isFolder {
+            sidebar.load(url)
+            let new = FileIndex(root: url)
+            index = new
+            Task.detached(priority: .utility) { new.refresh() } // ready before the first search
+        }
         show(url)
     }
 
-    private func show(_ url: URL) {
+    /// Whether this window already covers the file, so that it can be shown here.
+    func contains(_ url: URL) -> Bool {
+        guard let index else { return root?.standardizedFileURL == url.standardizedFileURL }
+        let path = url.standardizedFileURL.path
+        return path == index.root || path.hasPrefix(index.root + "/")
+    }
+
+    func show(_ url: URL) {
+        if visited.indices.contains(position), visited[position] == url { return }
+        visited = Array(visited.prefix(position + 1)) + [url]
+        position = visited.count - 1
+        display(url)
+    }
+
+    @objc func goBack(_ sender: Any?) { move(-1) }
+    @objc func goForward(_ sender: Any?) { move(1) }
+    @objc private func historyClicked(_ sender: NSSegmentedControl) { move(sender.selectedSegment == 0 ? -1 : 1) }
+    private func move(_ step: Int) {
+        guard visited.indices.contains(position + step) else { return }
+        position += step
+        display(visited[position])
+    }
+    private func updateHistory() {
+        history.setEnabled(position > 0, forSegment: 0)
+        history.setEnabled(position + 1 < visited.count, forSegment: 1)
+    }
+
+    @objc func findFile(_ sender: Any?) { openSearch(query: nil) }
+    func openSearch(query: String?) {
+        guard let window else { return }
+        guard let index else { NSApp.sendAction(#selector(AppDelegate.openDocument(_:)), to: nil, from: self); return }
+        let panel = SearchPanel(index: index) { [weak self] in self?.show($0) }
+        panel.setFrameOrigin(NSPoint(x: window.frame.midX - panel.frame.width / 2, y: window.frame.maxY - panel.frame.height - 90))
+        window.addChildWindow(panel, ordered: .above)
+        panel.makeKeyAndOrderFront(nil)
+        if let query { panel.search(query) }
+        searchPanel = panel
+    }
+
+    private func display(_ url: URL) {
+        updateHistory()
         window?.title = url.lastPathComponent
         window?.representedURL = url
         modes.selectedSegment = 0
@@ -82,15 +141,26 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSToo
 
     // MARK: Toolbar
     private static let modeItem = NSToolbarItem.Identifier("mode")
+    private static let historyItem = NSToolbarItem.Identifier("history")
+    private static let findItem = NSToolbarItem.Identifier("find")
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { toolbarDefaultItemIdentifiers(toolbar) }
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [.toggleSidebar, .sidebarTrackingSeparator, .flexibleSpace, Self.modeItem]
+        [.toggleSidebar, .sidebarTrackingSeparator, Self.historyItem, .flexibleSpace, Self.modeItem, Self.findItem]
     }
     func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier id: NSToolbarItem.Identifier, willBeInsertedIntoToolbar: Bool) -> NSToolbarItem? {
-        guard id == Self.modeItem else { return nil }
         let item = NSToolbarItem(itemIdentifier: id)
-        item.label = "View As"
-        item.view = modes
+        switch id {
+        case Self.modeItem: item.label = "View As"; item.view = modes
+        case Self.historyItem: item.label = "Back and Forward"; item.view = history; item.isNavigational = true
+        case Self.findItem:
+            item.label = "Find File"
+            item.toolTip = "Find a file (⌘K)"
+            item.image = NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: "Find a file")
+            item.isBordered = true
+            item.target = self
+            item.action = #selector(findFile(_:))
+        default: return nil
+        }
         return item
     }
 }
