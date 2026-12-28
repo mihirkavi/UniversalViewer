@@ -3,7 +3,7 @@ import Foundation
 /// The part of an Excel number format (ISO/IEC 29500-1, 18.8.31) that changes what a value means to a reader:
 /// dates, times, percentages, decimals, thousands and currency. Any other format shows the number as it is.
 public final class NumberFormat: Sendable, Equatable {
-    enum Kind: Equatable { case date(hasTime: Bool), time, elapsed, number(decimals: Int, grouped: Bool, percent: Bool, prefix: String, suffix: String) }
+    enum Kind: Equatable { case date(hasTime: Bool), time, elapsed, number(decimals: Int, digits: Int, grouped: Bool, percent: Bool, prefix: String, suffix: String) }
     let kind: Kind
     private init(_ kind: Kind) { self.kind = kind }
     public static func == (a: NumberFormat, b: NumberFormat) -> Bool { a.kind == b.kind }
@@ -19,9 +19,12 @@ public final class NumberFormat: Sendable, Equatable {
     }
 
     static func custom(_ code: String) -> NumberFormat? {
-        var pattern = "", literals = ["", ""], elapsed = false, seenDigit = false
+        var pattern = "", literals = ["", ""], elapsed = false, seenDigit = false, isSplit = false
         var s = code.makeIterator()
-        func literal(_ t: String) { literals[seenDigit ? 1 : 0] += t }
+        func literal(_ t: String) {
+            literals[seenDigit ? 1 : 0] += t
+            if seenDigit, t != " " { isSplit = true }
+        }
         scan: while let c = s.next() {
             switch c {
             case ";": break scan // the first part is for positive numbers
@@ -35,9 +38,12 @@ public final class NumberFormat: Sendable, Equatable {
                 else if !inside.isEmpty, inside.lowercased().allSatisfy({ "hms".contains($0) }) { elapsed = true }
                 else if inside.contains(where: { "<>=".contains($0) }) { return nil } // depends on the value
             case "$", "€", "£", "¥", "₹": literal(String(c))
-            case " ", "(", ")", "-", "+": if c == " " { pattern.append(c); literal(" ") }
+            case " ", "(", ")", "-", "+": if c == " " { pattern.append(c); literal(" ") } else if c == "-", seenDigit { isSplit = true }
             default:
-                if c == "0" || c == "#" || c == "?" { seenDigit = true }
+                if c == "0" || c == "#" || c == "?" {
+                    if isSplit { return nil } // text between digits, as in a phone number: the plain number is never wrong
+                    seenDigit = true
+                }
                 pattern.append(c)
             }
         }
@@ -54,7 +60,7 @@ public final class NumberFormat: Sendable, Equatable {
         // Scientific, fractions and "in thousands" are shown as the plain number, which is never wrong.
         guard p.allSatisfy({ "0#,.% ".contains($0) }), !p.replacingOccurrences(of: "%", with: "").trimmingCharacters(in: .whitespaces).hasSuffix(","), !p.contains(",.") else { return nil }
         let parts = p.split(separator: ".", omittingEmptySubsequences: false)
-        return NumberFormat(.number(decimals: parts.count > 1 ? min(15, parts[1].count { $0 == "0" || $0 == "#" }) : 0, grouped: parts[0].contains(","),
+        return NumberFormat(.number(decimals: parts.count > 1 ? min(15, parts[1].count { $0 == "0" || $0 == "#" }) : 0, digits: min(30, parts[0].count { $0 == "0" }), grouped: parts[0].contains(","),
                                     percent: p.contains("%"), prefix: literals[0].trimmingCharacters(in: .whitespaces),
                                     suffix: literals[1].trimmingCharacters(in: .whitespaces).isEmpty ? "" : literals[1]))
     }
@@ -62,28 +68,47 @@ public final class NumberFormat: Sendable, Equatable {
     /// The date or time a serial number stands for, in ISO 8601; nil if this is not a date format.
     func date(_ serial: Double, from1904: Bool) -> String? {
         guard serial >= 0, serial < 2_958_466 else { return nil }
-        func clock(_ s: Int) -> String { String(format: "%02d:%02d:%02d", s / 3600, s / 60 % 60, s % 60) }
-        var days = Int(serial), seconds = Int(((serial - Double(days)) * 86_400).rounded())
-        if seconds == 86_400 { days += 1; seconds = 0 }
+        // Written by hand because String(format:) takes most of the time in a sheet full of dates.
+        var out: [UInt8] = []
+        out.reserveCapacity(24)
+        func put(_ n: Int, _ width: Int) {
+            var power = 1
+            for _ in 1..<width { power *= 10 }
+            while n / power > 9 { power *= 10 }
+            while power > 0 { out.append(UInt8(48 + n / power % 10)); power /= 10 }
+        }
+        var days = Int(serial), ms = Int(((serial - Double(days)) * 86_400_000).rounded())
+        if ms == 86_400_000 { days += 1; ms = 0 }
+        func clock(_ extraDays: Int = 0) {
+            let s = ms / 1000
+            put(s / 3600 + extraDays * 24, 2); out.append(58); put(s / 60 % 60, 2); out.append(58); put(s % 60, 2)
+            if ms % 1000 != 0 { out.append(46); put(ms % 1000, 3) }
+        }
+        func text() -> String { String(decoding: out, as: UTF8.self) }
         let hasTime: Bool
         switch kind {
         case .number: return nil
-        case .elapsed: return clock(days * 86_400 + seconds)
+        case .elapsed: clock(days); return text()
         case .time:
-            if days == 0 { return clock(seconds) }
+            if days == 0 { clock(); return text() }
             hasTime = true
-        case .date(let time): hasTime = time || seconds != 0
+        case .date(let time): hasTime = time || ms != 0
+        }
+        if !from1904, days == 60 { // what Excel shows for it
+            return "1900-02-29" + (hasTime ? { out.append(84); clock(); return text() }() : "")
         }
         if from1904 { days += 1462 } else if days < 60 { days += 1 } // Excel counts a 29 February 1900 that never was
         // Days since 1899-12-30 to a calendar date (Howard Hinnant, chrono-compatible date algorithms).
         let z = days - 25_569 + 719_468, era = (z >= 0 ? z : z - 146_096) / 146_097, doe = z - era * 146_097
         let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365, doy = doe - (365 * yoe + yoe / 4 - yoe / 100), mp = (5 * doy + 2) / 153
         let day = doy - (153 * mp + 2) / 5 + 1, month = mp < 10 ? mp + 3 : mp - 9, year = yoe + era * 400 + (month <= 2 ? 1 : 0)
-        return String(format: "%04d-%02d-%02d", year, month, day) + (hasTime ? "T" + clock(seconds) : "")
+        put(year, 4); out.append(45); put(month, 2); out.append(45); put(day, 2)
+        if hasTime { out.append(84); clock() }
+        return text()
     }
 
     func show(_ number: String) -> String {
-        guard case .number(let decimals, let grouped, let percent, let prefix, let suffix) = kind,
+        guard case .number(let decimals, let minimum, let grouped, let percent, let prefix, let suffix) = kind,
               var value = Decimal(string: number, locale: Locale(identifier: "en_US_POSIX")), value.isFinite else { return number }
         if percent { value *= 100 }
         var rounded = Decimal()
@@ -91,6 +116,7 @@ public final class NumberFormat: Sendable, Equatable {
         var digits = "\(rounded.magnitude)"
         var fraction = ""
         if let dot = digits.firstIndex(of: ".") { fraction = String(digits[digits.index(after: dot)...]); digits = String(digits[..<dot]) }
+        if digits.count < minimum { digits = String(repeating: "0", count: minimum - digits.count) + digits }
         if grouped {
             var out = "", left = digits.count
             for c in digits { out.append(c); left -= 1; if left > 0, left % 3 == 0 { out.append(",") } }

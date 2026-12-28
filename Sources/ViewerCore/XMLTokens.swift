@@ -69,7 +69,7 @@ package struct XMLTokens {
         name.count == s.utf8CodeUnitCount && memcmp(b.baseAddress! + name.lowerBound, s.utf8Start, name.count) == 0
     }
 
-    /// An attribute by its name without a prefix.
+    /// An attribute by its name without a prefix, or with one to tell apart `id` and `r:id`.
     package func attribute(_ wanted: StaticString) -> String? { range(wanted).map { decode($0) } }
 
     /// A cell reference such as BC12, as a column counted from 0 and a row counted from 1.
@@ -88,6 +88,7 @@ package struct XMLTokens {
         let end = attributes.upperBound, length = wanted.utf8CodeUnitCount
         while j < end {
             while j < end, b[j] <= 32 || b[j] == 47 { j += 1 }
+            let whole = j
             var from = j
             while j < end, b[j] != 61, b[j] > 32 { if b[j] == 58 { from = j + 1 }; j += 1 }
             let to = j
@@ -97,6 +98,7 @@ package struct XMLTokens {
             j = value
             while j < end, b[j] != quote { j += 1 }
             if to - from == length, memcmp(b.baseAddress! + from, wanted.utf8Start, length) == 0 { return value..<j }
+            if from != whole, to - whole == length, memcmp(b.baseAddress! + whole, wanted.utf8Start, length) == 0 { return value..<j }
             j += 1
         }
         return nil

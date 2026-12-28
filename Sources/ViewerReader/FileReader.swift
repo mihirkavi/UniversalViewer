@@ -24,19 +24,27 @@ public enum FileReader {
     private final class Views: @unchecked Sendable {
         let file: StructuredFile
         private let lock = NSLock()
-        private var written: [(key: String, text: String)] = []
+        private var written: [(key: String, text: String, isCut: Bool)] = []
         init(_ file: StructuredFile) { self.file = file }
-        func text(_ view: FileView, _ sheet: Int?) -> String {
+
+        /// At least `enough` bytes of a view, or all of it. Only what is asked for is written out, because a small file can
+        /// describe a table far larger than memory.
+        func text(_ view: FileView, _ sheet: Int?, enough: Int) -> (text: String, isCut: Bool) {
             lock.withLock {
-                let key = "\(view) \(sheet ?? -1)"
-                if let done = written.first(where: { $0.key == key }) { return done.text }
-                let new = file.text(view, sheet: sheet).text
-                written.append((key, new))
+                let key = "\(view) \(sheet ?? -1)", old = written.firstIndex { $0.key == key }
+                if let old, !written[old].isCut || written[old].text.utf8.count > enough { return (written[old].text, written[old].isCut) }
+                if let old { written.remove(at: old) }
+                // Eight times as much as needed, so that reading on to the end starts over only a few times.
+                let new = file.text(view, sheet: sheet, limit: min(FileReader.viewLimit, max(1 << 20, enough * 8)))
+                written.append((key, new.text, new.isCut))
                 if written.count > 4 { written.removeFirst() }
                 return new
             }
         }
     }
+
+    /// The most text one view of a file may come to.
+    static let viewLimit = 128 << 20
 
     public struct ViewError: LocalizedError { public let errorDescription: String? }
 
@@ -88,7 +96,9 @@ public enum FileReader {
             }
         case .archive:
             if let zip = try? ZipArchive(url: url) {
-                return extracted(zip.entries.map { "\($0.size)\t\($0.name)" }.joined(separator: "\n"))
+                var reading = extracted(zip.entries.map { "\($0.size)\t\($0.name)" }.joined(separator: "\n"))
+                if zip.isTruncated { reading.notes = ["Only \(zip.entries.count) of \(zip.total) entries are listed"] }
+                return reading
             }
         case .document:
             if let text = documents.value(for: url, make: { officeText(url, id) }) { return extracted(text) }
@@ -109,8 +119,12 @@ public enum FileReader {
             index = shape.file.tableIndex(sheet)
             if index == nil { throw ViewError(errorDescription: names.isEmpty ? "This file has no tables." : "No sheet or table is called \"\(sheet)\". There are: " + names.prefix(50).joined(separator: ", ")) }
         }
-        let (part, next) = slice(shape.text(view, index), offset: offset, limit: limit)
-        return Reading(identity: id, text: part, picture: nil, nextOffset: next, notes: offset == 0 ? shape.file.notes(view, sheet: index) : [])
+        var notes = offset == 0 ? shape.file.notes(view, sheet: index) : []
+        if offset >= viewLimit { return Reading(identity: id, text: "", picture: nil, nextOffset: nil, notes: ["Only the first 128 MB of a view can be read"]) }
+        let (text, isCut) = shape.text(view, index, enough: Int(offset) + limit)
+        var (part, next) = slice(text, offset: offset, limit: limit)
+        if isCut, next == nil { next = Int64(text.utf8.count); if next! >= viewLimit { next = nil; notes.append("Only the first 128 MB of this view can be read") } }
+        return Reading(identity: id, text: part, picture: nil, nextOffset: next, notes: notes)
     }
 
     // MARK: Plain files
@@ -131,8 +145,21 @@ public enum FileReader {
             let width = data[lead] >= 0xF0 ? 4 : data[lead] >= 0xE0 ? 3 : data[lead] >= 0xC0 ? 2 : 1
             if data.endIndex - lead < width, lead > data.startIndex { data = data[..<lead] }
         }
-        return Reading(identity: id, text: TextDecoder.decode(Data(data)).string, picture: nil,
-                       nextOffset: more ? offset + Int64(data.count) : nil)
+        let nextOffset = more ? offset + Int64(data.count) : nil
+        // An offset inside a character: start at the next one. The bytes before show whether it is one.
+        if offset > 0, offset < id.size, let first = data.first, first & 0xC0 == 0x80 {
+            let back = min(3, offset)
+            try handle.seek(toOffset: UInt64(offset - back))
+            let before = [UInt8](try handle.read(upToCount: Int(back)) ?? Data())
+            if let lead = before.lastIndex(where: { $0 & 0xC0 == 0xC0 }), before[(lead + 1)...].allSatisfy({ $0 & 0xC0 == 0x80 }) {
+                let width = before[lead] >= 0xF0 ? 4 : before[lead] >= 0xE0 ? 3 : 2, missing = width - (before.count - lead)
+                if missing > 0, data.prefix(missing).allSatisfy({ $0 & 0xC0 == 0x80 }) { data = data.dropFirst(missing) }
+            }
+        }
+        let text = TextDecoder.decode(Data(data))
+        let notes = text.encodingName.hasSuffix("(assumed)") ? ["This is not UTF-8, so it was read as Windows-1252, which is a guess"]
+            : text.encodingName.hasSuffix("with errors") ? ["Some bytes are not valid UTF-8 and show as \u{FFFD}"] : []
+        return Reading(identity: id, text: text.string, picture: nil, nextOffset: nextOffset, notes: notes)
     }
 
     private static func hex(_ url: URL, _ id: FileIdentity, _ offset: Int64, _ limit: Int) throws -> Reading {
@@ -190,8 +217,13 @@ public enum FileReader {
         let types: [String: NSAttributedString.DocumentType] = [
             "docx": .officeOpenXML, "docm": .officeOpenXML, "doc": .docFormat, "rtf": .rtf, "rtfd": .rtfd, "odt": .openDocument]
         let named = types[url.pathExtension.lowercased()]
-        guard let type = id.mediaType.hasSuffix("wordprocessingml.document") ? .officeOpenXML : id.mediaType == "text/rtf" ? .rtf : named
-        else { return nil }
-        return try? NSAttributedString(url: url, options: [.documentType: type], documentAttributes: nil).string
+        let isWord = id.mediaType.hasSuffix("wordprocessingml.document")
+        guard let type = isWord ? .officeOpenXML : id.mediaType == "text/rtf" ? .rtf : named else { return nil }
+        let zip = isWord || type == .openDocument ? try? ZipArchive(url: url) : nil
+        // macOS unpacks these itself and without a limit, so look at the size first.
+        // Pictures hardly shrink in a ZIP, so anything that unpacks to much more than its size counts as text.
+        if let zip, zip.entries.reduce(UInt64(0), { $1.size / 4 > $1.compressedSize || $1.name.lowercased().hasSuffix(".xml") ? $0 &+ min($1.size, 1 << 40) : $0 }) > 256 << 20 { return "This document unpacks to more than 256 MB, so it was not read." }
+        guard let body = try? NSAttributedString(url: url, options: [.documentType: type], documentAttributes: nil).string else { return nil }
+        return body + (zip.map { OfficeXML.aroundBody($0) } ?? "")
     }
 }

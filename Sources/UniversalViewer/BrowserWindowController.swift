@@ -93,7 +93,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, NSToo
     /// Whether this window already covers the file, so that it can be shown here.
     func contains(_ url: URL) -> Bool {
         guard let index else { return root?.standardizedFileURL == url.standardizedFileURL }
-        let path = url.standardizedFileURL.path
+        let path = FileIndex.real(url.path)
         return path == index.root || path.hasPrefix(index.root + "/")
     }
 

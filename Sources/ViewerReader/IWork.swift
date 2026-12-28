@@ -82,7 +82,7 @@ struct IWork {
         let strings = list(4), rich = list(17)
         let height = Int(clamping: tiles.number(2) ?? 256)
         var rows: [Int: [Int: String]] = [:]
-        for tile in tiles.messages(1) {
+        for tile in tiles.messages(1).prefix(20_000) where rows.count < 1_000_000 {
             guard let id = tile.references(2).first, let body = objects[id]?.fields, let first = tile.number(1), first < 100_000, height <= 65_536 else { continue }
             for row in body.messages(5) {
                 guard let cells = row.bytes(6), let offsets = row.bytes(7), let number = row.number(1), number < 1_000_000 else { continue }
@@ -95,7 +95,10 @@ struct IWork {
             }
         }
         var lines = [model.fields.string(8).map { "Table: \($0)" } ?? "Table"]
+        var budget = 64 << 20 // empty cells cost space too
         for (_, cells) in rows.sorted(by: { $0.key < $1.key }) {
+            budget -= cells.values.reduce(cells.keys.max() ?? 0) { $0 + $1.utf8.count }
+            guard budget > 0 else { lines.append("(the rest of this table is too large)"); break }
             lines.append((0...(cells.keys.max() ?? 0)).map { cells[$0] ?? "" }.joined(separator: "\t"))
         }
         return lines.joined(separator: "\n")

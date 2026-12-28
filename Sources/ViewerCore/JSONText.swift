@@ -3,6 +3,8 @@ import Foundation
 /// JSON (RFC 8259) that keeps what most readers lose: the order of keys, repeated keys and every digit of a number.
 public enum JSONText {
     static let maxDepth = 200
+    /// More values than this would fill the memory, so the file is only shown as text.
+    static let maxValues = 3_000_000
 
     /// `lines` reads JSON Lines: one value after another. Nil if the text is not valid JSON.
     public static func parse(_ text: String, lines: Bool = false) -> Value? {
@@ -22,7 +24,7 @@ public enum JSONText {
     }
 
     private struct Parser {
-        let b: [UInt8]; var i = 0
+        let b: [UInt8]; var i = 0, count = 0
         mutating func space() { while i < b.count, b[i] == 32 || b[i] == 10 || b[i] == 13 || b[i] == 9 { i += 1 } }
         mutating func take(_ c: UInt8) -> Bool { space(); if i < b.count, b[i] == c { i += 1; return true }; return false }
         mutating func word(_ s: StaticString, _ v: Value) -> Value? {
@@ -32,7 +34,8 @@ public enum JSONText {
         }
         mutating func value(_ depth: Int) -> Value? {
             space()
-            guard i < b.count, depth < JSONText.maxDepth else { return nil }
+            count += 1
+            guard i < b.count, depth < JSONText.maxDepth, count <= JSONText.maxValues else { return nil }
             switch b[i] {
             case 123:
                 i += 1
@@ -120,7 +123,9 @@ public enum JSONText {
 
     /// Stops soon after `limit` bytes and says so.
     public static func write(_ value: Value, indent: Bool = true, limit: Int = .max) -> (text: String, isCut: Bool) {
-        var out: [UInt8] = [], isCut = false
+        var out: [UInt8] = [], isCut = false, whole = 0
+        /// What is written after this only closes brackets, and is taken off again: a cut text is always the start of the full one.
+        func cut() { if !isCut { isCut = true; whole = out.count } }
         func line(_ depth: Int) { if indent { out.append(10); out += repeatElement(32, count: depth * 2) } }
         func string(_ s: String) {
             out.append(34)
@@ -139,7 +144,7 @@ public enum JSONText {
         func fields(_ list: [Value.Field], _ depth: Int, compact: Bool) {
             out.append(123)
             for (n, f) in list.enumerated() {
-                if out.count > limit { isCut = true; break }
+                if out.count > limit { cut(); break }
                 if n > 0 { out.append(44); if compact, indent { out.append(32) } }
                 if !compact { line(depth + 1) }
                 string(f.key)
@@ -160,7 +165,7 @@ public enum JSONText {
             case .list(let items):
                 out.append(91)
                 for (n, item) in items.enumerated() {
-                    if out.count > limit { isCut = true; break }
+                    if out.count > limit { cut(); break }
                     if n > 0 { out.append(44) }
                     line(depth + 1)
                     put(item, depth + 1)
@@ -170,7 +175,7 @@ public enum JSONText {
             case .table(let t): // one row to a line, which stays readable and short
                 out.append(91)
                 for r in t.rows.indices {
-                    if out.count > limit { isCut = true; break }
+                    if out.count > limit { cut(); break }
                     if r > 0 { out.append(44) }
                     line(depth + 1)
                     if case .record(let list) = t.record(r) { fields(list, depth + 1, compact: true) }
@@ -180,6 +185,6 @@ public enum JSONText {
             }
         }
         put(value, 0)
-        return (String(decoding: out, as: UTF8.self), isCut)
+        return (String(decoding: isCut ? out[..<whole] : out[...], as: UTF8.self), isCut)
     }
 }

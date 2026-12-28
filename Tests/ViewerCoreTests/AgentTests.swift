@@ -17,7 +17,7 @@ private func tree(_ files: [String: String]) throws -> URL {
     let root = try tree(["a/My Lease.pdf": "", "lease": "", "b/lease.pdf": "", "node_modules/lease.js": "", ".hidden/lease": "", "Résumé.txt": ""])
     let index = FileIndex(root: root)
     index.refresh()
-    #expect(index.search("lease").map { String($0.path.dropFirst(root.path.count + 1)) } == ["lease", "b/lease.pdf", "a/My Lease.pdf"])
+    #expect(index.search("lease").map { String($0.path.dropFirst(index.root.count + 1)) } == ["lease", "b/lease.pdf", "a/My Lease.pdf"])
     #expect(index.search("resume").count == 1)
     #expect(index.search("a lease pdf").count == 2)   // "a" is also a letter in "lease"
     #expect(index.search("nothing here").isEmpty && index.search(" ").isEmpty)

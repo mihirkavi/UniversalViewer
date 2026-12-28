@@ -9,13 +9,14 @@ import Vision
 final class PDFReader: @unchecked Sendable {
     let pageCount: Int
     let isLocked: Bool
-    private let document: PDFDocument
+    private let document: PDFDocument, url: URL
     private let lock = NSLock()
     private var texts: [Int: (text: String, scanned: Bool)] = [:]
 
     init?(url: URL) {
         guard let document = PDFDocument(url: url) else { return nil }
         self.document = document
+        self.url = url
         pageCount = document.pageCount
         isLocked = document.isLocked
     }
@@ -32,11 +33,17 @@ final class PDFReader: @unchecked Sendable {
     func text(enough: Int, seconds: Double = 8) -> (text: String, isComplete: Bool) {
         lock.withLock {
             let clock = ContinuousClock(), stop = clock.now + .seconds(seconds)
-            var text = "", page = 0
+            var text = "", page = 0, typed: [Int: String] = [:], batch = Self.workers * 3
+            var helpers: [PDFDocument] = [] // only for this call, so they don't stay in memory
             while page < pageCount {
                 if texts[page] == nil {
                     if page > 0, clock.now > stop { return (text, false) }
-                    read(Array(page..<min(page + 3, pageCount))) // three at a time keeps memory low
+                    if typed[page] == nil {
+                        if helpers.isEmpty { helpers = (0..<min(Self.workers, pageCount - page)).compactMap { _ in PDFDocument(url: url) } }
+                        typed = Self.typedText(Array(page..<min(page + batch, pageCount)), helpers)
+                        batch = min(batch * 2, 48) // a short answer should not cost a long read
+                    }
+                    read(Array(page..<min(page + 3, pageCount)), typed) // three at a time keeps memory low
                 }
                 text += label(page)
                 page += 1
@@ -59,14 +66,30 @@ final class PDFReader: @unchecked Sendable {
         return "--- page \(page + 1) of \(pageCount)\(scanned ? ", read from a scan" : "") ---\n\(text)\n"
     }
 
-    private func read(_ pages: [Int]) {
+    private static let workers = 4
+
+    /// The text layer of several pages at once. Each thread has its own copy of the document, because PDFKit's can't be shared.
+    private static func typedText(_ pages: [Int], _ documents: [PDFDocument]) -> [Int: String] {
+        let lock = NSLock()
+        nonisolated(unsafe) var found: [Int: String] = [:]
+        nonisolated(unsafe) let documents = documents
+        DispatchQueue.concurrentPerform(iterations: documents.count) { worker in
+            for i in stride(from: worker, to: pages.count, by: documents.count) {
+                let text = autoreleasepool { documents[worker].page(at: pages[i])?.string ?? "" }
+                lock.withLock { found[pages[i]] = text }
+            }
+        }
+        return found
+    }
+
+    private func read(_ pages: [Int], _ typed: [Int: String] = [:]) {
         var scans: [(Int, CGImage)] = []
         for n in pages where texts[n] == nil {
             guard let page = document.page(at: n) else { continue }
-            let text = page.string ?? ""
+            let text = typed[n] ?? page.string ?? ""
             texts[n] = (text, false)
             // A few characters on a page are often just a stamp or number over a scan.
-            if text.count(where: { !$0.isWhitespace }) < 16, let image = Self.draw(page, width: 1800, gray: true) { scans.append((n, image)) }
+            if text.unicodeScalars.lazy.filter({ !$0.properties.isWhitespace }).prefix(16).count < 16, let image = Self.draw(page, width: 1800, gray: true) { scans.append((n, image)) }
         }
         guard !scans.isEmpty else { return }
         let work = scans

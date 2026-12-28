@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Testing
 @testable import ViewerCore
@@ -23,7 +24,8 @@ private func shape(_ url: URL) throws -> StructuredFile? { StructuredFile(url: u
     #expect(fleet.rows[0].cells.map(\.shown) == ["Ospréy", "2026-12-27", "13%", "$1,234,567.89"])
     #expect(fleet.rows[1].cells.map(\.exact) == ["two\nlines", "2026-12-27T14:30:00", "TRUE", "=SUM(D2:D4)"])
     #expect(fleet.rows[1].cells[1].shown == "2026-12-27 14:30")
-    #expect(fleet.rows[2].cells.map(\.exact) == ["007", "", "#DIV/0!", "0.3"])
+    #expect(fleet.rows[2].cells.map(\.exact) == ["007", "", "#DIV/0!", "0.30000000000000004"])
+    #expect(fleet.rows[2].cells[3].shown == "0.3")
     let notes = file.notes(.table).joined(separator: "|")
     for part in ["1 chart, 1 picture, comments", "Hidden in Excel: Old & gone", "1 formula has no saved result", "1 merged area"] { #expect(notes.contains(part)) }
     #expect(file.table(1)?.columns == ["A", "B", "C", "D", "E"])
@@ -33,11 +35,14 @@ private func shape(_ url: URL) throws -> StructuredFile? { StructuredFile(url: u
     func show(_ code: String, _ n: String) -> String? { NumberFormat.custom(code)?.show(n) }
     #expect(show("0.00", "1.005") == "1.01" && show("#,##0", "-1234567.5") == "-1,234,568" && show("0.0%", "0.12345") == "12.3%")
     #expect(show("[$€-407] #,##0.00", "5") == "€5.00" && show("0\" kg\"", "7") == "7 kg" && show("0.00", "2") == "2.00")
-    for code in ["General", "@", "0.00E+00", "# ?/?", "#,##0,", "[<1]0;0.0"] { #expect(NumberFormat.custom(code) == nil, "\(code)") }
+    #expect(show("00000", "2134") == "02134" && show("0.0", "-0.04") == "0.0")
+    for code in ["General", "@", "000-00-0000", "0.00E+00", "# ?/?", "#,##0,", "[<1]0;0.0"] { #expect(NumberFormat.custom(code) == nil, "\(code)") }
     func date(_ code: String, _ n: Double, _ mac: Bool = false) -> String? { NumberFormat.custom(code)?.date(n, from1904: mac) }
     #expect(date("yyyy-mm-dd", 1) == "1900-01-01" && date("d/m/yy", 61) == "1900-03-01" && date("mmm yy", 45351) == "2024-02-29")
     #expect(date("dd/mm/yyyy", 0, true) == "1904-01-01" && date("h:mm AM/PM", 0.75) == "18:00:00" && date("[h]:mm", 1.5) == "36:00:00")
     #expect(date("0.00", 5) == nil && date("yyyy", -1) == nil && date("yyyy", 1e12) == nil)
+    #expect(date("yyyy-mm-dd", 60) == "1900-02-29" && date("yyyy-mm-dd", 59) == "1900-02-28")
+    #expect(date("mm:ss.000", 0.5123 / 86_400) == "00:00:00.512" && date("h:mm", 46_383.604166666664) == "2026-12-27T14:30:00")
 }
 
 @Test func jsonKeepsOrderDigitsAndRepeats() throws {
@@ -95,4 +100,20 @@ private func shape(_ url: URL) throws -> StructuredFile? { StructuredFile(url: u
     for i in part.indices { for cut in [Data(part[..<i]), Data(part[i...])] {
         _ = XMLTokens.read(cut) { x in while x.next() != nil { _ = (x.text(), x.attribute("y"), x.cellReference()) } }
     } }
+}
+
+@Test func parallelPDFTextKeepsPageOrder() throws {
+    let url = try temp("pages.pdf", ""), pages = 70
+    var box = CGRect(x: 0, y: 0, width: 300, height: 200)
+    let pdf = try #require(CGContext(url as CFURL, mediaBox: &box, nil))
+    for n in 1...pages {
+        pdf.beginPDFPage(nil)
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: pdf, flipped: false)
+        "This is the text of page number \(n)".draw(at: NSPoint(x: 20, y: 100), withAttributes: [.font: NSFont.systemFont(ofSize: 12)])
+        pdf.endPDFPage()
+    }
+    pdf.closePDF()
+    let text = try FileReader.read(url).text
+    #expect(text == (1...pages).map { "--- page \($0) of \(pages) ---\nThis is the text of page number \($0)\n" }.joined())
+    #expect(try FileReader.read(url, limit: 16).nextOffset == 16)
 }

@@ -36,6 +36,7 @@ case "mcp": MCPServer().run()
 case "find":
     let folder = option("--in") ?? NSHomeDirectory()
     let index = FileIndex(root: URL(fileURLWithPath: folder))
+    guard index.isFolder else { fail("There is no folder at \(folder).", 2) }
     index.refresh()
     let hits = index.search(words.dropFirst().joined(separator: " "))
     hits.forEach { print($0.path) }
@@ -48,7 +49,8 @@ case "read":
     do {
         let reading = try FileReader.read(URL(fileURLWithPath: words[1]), offset: offset, page: page, view: view, sheet: sheet)
         if !reading.notes.isEmpty { FileHandle.standardError.write(Data((reading.notes.joined(separator: "\n") + "\n").utf8)) }
-        print(reading.text)
+        // No line break is added to a part, so that parts join up exactly.
+        print(reading.text, terminator: reading.nextOffset == nil && !reading.text.hasSuffix("\n") ? "\n" : "")
         if let next = reading.nextOffset { FileHandle.standardError.write(Data("more: --offset \(next)\n".utf8)) }
     } catch { fail(error.localizedDescription) }
 case "view":

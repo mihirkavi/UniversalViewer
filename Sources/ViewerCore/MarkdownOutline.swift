@@ -40,7 +40,7 @@ enum MarkdownOutline {
                 fence = bare.first
                 open.last!.words.append(String(line))
             } else if !isIndented, let level = heading(bare) {
-                start(bare.drop { $0 == "#" }.trimmingCharacters(in: .whitespaces).replacing(/\s+#+$/, with: ""), level)
+                start(title(bare), level)
             } else if !isIndented, !bare.isEmpty, i + 1 < lines.count, let level = underline(lines[i + 1]), heading(bare) == nil, !bare.hasPrefix("|"), !bare.hasPrefix(">"), !bare.hasPrefix("-") {
                 start(bare, level)
                 i += 1
@@ -65,6 +65,14 @@ enum MarkdownOutline {
         return (root.value, tables)
     }
 
+    /// A heading's words, without the marks before it or the optional ones after it.
+    private static func title(_ line: String) -> String {
+        let words = line.drop { $0 == "#" }
+        var end = words.endIndex
+        while end > words.startIndex, words[words.index(before: end)] == "#" { end = words.index(before: end) }
+        let closes = end == words.startIndex || words[words.index(before: end)].isWhitespace
+        return (closes ? words[..<end] : words).trimmingCharacters(in: .whitespaces)
+    }
     private static func heading(_ line: String) -> Int? {
         let marks = line.prefix { $0 == "#" }.count
         return (1...6).contains(marks) && (line.count == marks || line.dropFirst(marks).first!.isWhitespace) ? marks : nil

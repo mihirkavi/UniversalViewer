@@ -29,8 +29,23 @@ public enum TextDecoder {
         for cut in 0...(truncated ? 3 : 0) where data.count >= cut {
             if let s = String(data: data.dropLast(cut), encoding: .utf8) { return result(s, "UTF-8") }
         }
+        // A few bad bytes in UTF-8 text must not turn every accent in it into nonsense.
+        let (good, bad) = accents(data)
+        if good > bad { return result(String(decoding: data, as: UTF8.self), "UTF-8 with errors") }
         if let s = String(data: data, encoding: .windowsCP1252) { return result(s, "Windows-1252 (assumed)") }
         return result(String(decoding: data, as: UTF8.self), "UTF-8 with errors")
+    }
+
+    /// How many non-ASCII characters are valid UTF-8, and how many bytes are not.
+    private static func accents(_ data: Data) -> (good: Int, bad: Int) {
+        data.withUnsafeBytes { b in
+            var good = 0, bad = 0, i = 0
+            while i < b.count {
+                let c = b[i], width = c < 0x80 ? 1 : (0xC2...0xDF).contains(c) ? 2 : (0xE0...0xEF).contains(c) ? 3 : (0xF0...0xF4).contains(c) ? 4 : 0
+                if width == 1 { i += 1 } else if width > 1, i + width <= b.count, (1..<width).allSatisfy({ b[i + $0] & 0xC0 == 0x80 }) { good += 1; i += width } else { bad += 1; i += 1 }
+            }
+            return (good, bad)
+        }
     }
 
     /// The WHATWG rule: text has a byte order mark, or none of the binary control bytes.

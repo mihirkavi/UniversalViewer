@@ -37,6 +37,8 @@ public struct Cell: Sendable, Equatable {
         if format != nil, case .text(let s) = value, s.contains("T") { // a date with a time
             return (s.hasSuffix(":00") ? String(s.dropLast(3)) : s).replacingOccurrences(of: "T", with: " ")
         }
+        // 0.1 + 0.2 is stored as 0.30000000000000004. Excel shows 15 digits, and so do we; `exact` keeps them all.
+        if case .number(let s) = value, s.utf8.count > 16, s.utf8.contains(46), let n = Double(s) { return String(format: "%.15g", n) }
         return exact
     }
     /// The full value on one line.
@@ -56,9 +58,13 @@ public struct DataTable: Sendable, Equatable {
     /// The columns are named by the file, not by letter.
     public let hasHeader: Bool
     public let isTruncated: Bool
+    /// The row the names came from, exactly as written.
+    let header: Row?
+    /// Columns whose name was missing or repeated, and so was made up here.
+    public let renamed: Int
 
     public init(name: String, columns: [String], rows: [Row], isTruncated: Bool = false) {
-        self.name = name; self.columns = columns; self.rows = rows; hasHeader = true; self.isTruncated = isTruncated
+        self.name = name; self.columns = columns; self.rows = rows; hasHeader = true; self.isTruncated = isTruncated; header = nil; renamed = 0
     }
 
     /// Takes the first row as column names when it reads like names: all words, no numbers, and as wide as the rows under it.
@@ -70,15 +76,19 @@ public struct DataTable: Sendable, Equatable {
         let isNames = filled.allSatisfy { if case .text = $0.value { true } else { false } }
         let typical = grid.dropFirst().prefix(20).map { $0.cells.count { !$0.value.isEmpty } }.max() ?? 0
         hasHeader = grid.count > 1 && !filled.isEmpty && isNames && filled.count * 10 >= typical * 6
-        var used: Set<String> = [], names: [String] = []
+        header = hasHeader ? grid.first : nil
+        var used: Set<String> = [], names: [String] = [], next: [String: Int] = [:], renamed = 0
         for c in 0..<width {
             var title = hasHeader && c < first.count ? Self.oneLine(first[c].exact).trimmingCharacters(in: .whitespaces) : ""
-            if title.isEmpty { title = Self.letters(c) }
-            var name = title, n = 2
-            while !used.insert(name).inserted { name = "\(title) (\(n))"; n += 1 }
+            let isMissing = title.isEmpty
+            if isMissing { title = Self.letters(c) }
+            var name = title
+            while !used.insert(name).inserted { next[title, default: 1] += 1; name = "\(title) (\(next[title]!))" }
+            if isMissing || name != title { renamed += 1 }
             names.append(name)
         }
         columns = names
+        self.renamed = hasHeader ? renamed : 0
         rows = hasHeader ? Array(grid.dropFirst()) : grid
     }
 
