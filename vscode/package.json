@@ -1,26 +1,41 @@
 {
   "name": "universal-viewer",
   "displayName": "Universal Viewer",
-  "description": "Opens any file in VS Code by what it contains, read-only, with a hex view for everything else. macOS only.",
-  "version": "0.5.0",
+  "description": "Opens any file in VS Code by what it contains, read-only: Office, iWork, media, SQLite, ZIP and fonts, with a hex view for everything else. macOS only.",
+  "version": "0.6.0",
   "publisher": "mihirkavishwar",
   "private": true,
   "license": "UNLICENSED",
-  "repository": { "type": "git", "url": "https://github.com/mihirkavi/UniversalViewer.git" },
-  "engines": { "vscode": "^1.90.0" },
-  "os": ["darwin"],
-  "categories": ["Other"],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/mihirkavi/UniversalViewer.git"
+  },
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "os": [
+    "darwin"
+  ],
+  "categories": [
+    "Other"
+  ],
   "main": "./extension.js",
-  "capabilities": { "untrustedWorkspaces": { "supported": true } },
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": true
+    }
+  },
   "contributes": {
     "commands": [
       { "command": "universalViewer.open", "title": "Open with Universal Viewer", "category": "Universal Viewer" },
-      { "command": "universalViewer.openInApp", "title": "Open in Universal Viewer App", "category": "Universal Viewer" }
+      { "command": "universalViewer.openInApp", "title": "Open in Universal Viewer App", "category": "Universal Viewer" },
+      { "command": "fileViewers.openWithQuickLook", "title": "Open in Mac File Viewer", "category": "File Viewers" }
     ],
     "menus": {
       "explorer/context": [
         { "command": "universalViewer.open", "when": "!explorerResourceIsFolder && resourceScheme == file", "group": "navigation@40" },
-        { "command": "universalViewer.openInApp", "when": "resourceScheme == file", "group": "navigation@41" }
+        { "command": "universalViewer.openInApp", "when": "resourceScheme == file", "group": "navigation@41" },
+        { "command": "fileViewers.openWithQuickLook", "when": "!explorerResourceIsFolder", "group": "navigation@99" }
       ]
     },
     "customEditors": [
@@ -39,7 +54,37 @@
         "viewType": "universalViewer.any",
         "displayName": "Universal Viewer (any file)",
         "priority": "option",
-        "selector": [{ "filenamePattern": "*" }]
+        "selector": [
+          { "filenamePattern": "*" }
+        ]
+      },
+      {
+        "viewType": "fileViewers.preview",
+        "displayName": "Mac File Viewer",
+        "priority": "default",
+        "selector": [
+          { "filenamePattern": "*.{docx,docm,doc,dotx,rtf,odt,pages}" },
+          { "filenamePattern": "*.{pptx,pptm,ppt,ppsx,odp,key}" },
+          { "filenamePattern": "*.{xls,ods,numbers}" },
+          { "filenamePattern": "*.{mpp,vsdx,textClipping,textclipping}" },
+          { "filenamePattern": "*.{mov,m4v,MOV,M4V}" },
+          { "filenamePattern": "*.{amr,caf,m4a,aac,aif,aiff,flac,wma}" },
+          { "filenamePattern": "*.{heic,heif,HEIC,HEIF,tif,tiff}" },
+          { "filenamePattern": "*.{sqlite,sqlite3,db,abcddb,aclcddb}" },
+          { "filenamePattern": "*.{zip,jar,xpi}" },
+          { "filenamePattern": "*.{ttf,otf,woff,woff2}" },
+          { "filenamePattern": "*.{gdoc,gsheet,gslides,gdraw,gform}" }
+        ]
+      },
+      {
+        "viewType": "fileViewers.option",
+        "displayName": "Mac File Viewer (rendered)",
+        "priority": "option",
+        "selector": [
+          { "filenamePattern": "*.{csv,tsv}" },
+          { "filenamePattern": "*.{html,htm}" },
+          { "filenamePattern": "*" }
+        ]
       }
     ]
   }

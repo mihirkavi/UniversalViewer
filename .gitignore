@@ -4,3 +4,4 @@ build/
 .worktrees/
 *.xcodeproj
 vscode/bin/
+vscode/test/out/
