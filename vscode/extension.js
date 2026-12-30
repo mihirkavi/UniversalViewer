@@ -6,12 +6,13 @@ const { readFileSync } = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { execFile } = require('child_process');
+const macViewers = require('./macViewers');
+const manifest = require('./package.json');
 
 const APP_ID = 'com.mihirkavishwar.universalviewer';
 const PAGE = 16 * 1024;
 const CLIENT = readFileSync(path.join(__dirname, 'view.client.js'), 'utf8');
 const LOOK = readFileSync(path.join(__dirname, 'look.css'), 'utf8');
-const MAC_VIEWER = 'mihirkavishwar.file-viewers';
 const BUILT_IN_IMAGES = new Set(['.png', '.jpg', '.jpeg', '.jpe', '.gif', '.bmp', '.ico', '.webp', '.avif']);
 
 const run = (file, args, encoding = 'utf8') => new Promise((resolve, reject) =>
@@ -31,11 +32,10 @@ const viewData = async (extensionPath, file, view, sheet) => JSON.parse(await ru
 const pdfSizes = async (extensionPath, file) => JSON.parse(await run(tool(extensionPath), ['pages', file]));
 const pdfPage = (extensionPath, file, number, width) => run(tool(extensionPath), ['render', file, String(number), String(width)], 'buffer');
 
-/** File endings Mac File Viewers registers for, read from its manifest so the list is never copied here. */
+/** File endings the Mac viewers register for, read from the manifest so the list is never copied here. */
 function macViewerHandles(file) {
-  const extension = vscode.extensions.getExtension(MAC_VIEWER);
-  const editor = extension?.packageJSON.contributes.customEditors.find(e => e.viewType === 'fileViewers.preview');
-  const endings = (editor?.selector ?? []).flatMap(s => s.filenamePattern.match(/\{(.*)\}/)?.[1].split(',') ?? []);
+  const editor = manifest.contributes.customEditors.find(e => e.viewType === 'fileViewers.preview');
+  const endings = editor.selector.flatMap(s => s.filenamePattern.match(/\{(.*)\}/)?.[1].split(',') ?? []);
   return endings.map(e => e.toLowerCase()).includes(path.extname(file).slice(1).toLowerCase());
 }
 
@@ -43,12 +43,12 @@ function macViewerHandles(file) {
 function editorFor(identity, file) {
   const ending = path.extname(file).toLowerCase();
   if (identity.mediaType === 'text/markdown') return 'vscode.markdown.preview.editor';
-  if (identity.kind === 'table' && vscode.extensions.getExtension(MAC_VIEWER)) return 'fileViewers.option';
-  if (identity.kind === 'text' || identity.kind === 'table') return 'default';
+  if (identity.kind === 'table') return 'fileViewers.option';
+  if (identity.kind === 'text') return 'default';
   if (identity.nameMismatch) return null; // other viewers trust the name, which is wrong
   if (identity.kind === 'image' && BUILT_IN_IMAGES.has(ending)) return 'imagePreview.previewEditor';
   if (ending === '.svg') return 'default';
-  if (identity.mediaType.endsWith('spreadsheetml.sheet') && vscode.extensions.getExtension(MAC_VIEWER)) return 'fileViewers.option'; // unreadable here
+  if (identity.mediaType.endsWith('spreadsheetml.sheet')) return 'fileViewers.option'; // unreadable here
   return macViewerHandles(file) ? 'fileViewers.preview' : null;
 }
 
@@ -292,6 +292,7 @@ class Provider {
 }
 
 function activate(context) {
+  macViewers.register(context);
   const provider = new Provider(context);
   const target = uri => uri ?? vscode.window.tabGroups.activeTabGroup.activeTab?.input?.uri;
   for (const view of ['universalViewer.view', 'universalViewer.any']) {

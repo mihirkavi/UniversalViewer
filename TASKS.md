@@ -7,7 +7,7 @@
 5. Search by meaning, on this Mac only, with the source location in every result.
 6. Permissions and encryption for files and sections. Needs a decision first: who is being kept out, given that agents run as the same user?
 7. Test whether Office previews can load remote content.
-8. SQLite table viewer. Done when tables open read-only and page through rows.
+8. SQLite table viewer in the app (VS Code shows the first 1,000 rows). Done when tables open read-only and page through rows.
 9. TAR and gzip contents list.
 10. Page through text beyond 4 MB.
 11. Safe rendered view for HTML, with remote content blocked. (Markdown is done.)

@@ -7,7 +7,7 @@ A small, read-only Mac app, command-line tool and MCP server that opens any file
 
 Both use the same core, so a person and an agent get the same answer.
 
-**Status:** 0.5.0, early. Needs an Apple silicon Mac with macOS 14 or newer, and Xcode's Swift 6 to build. There is no signed download yet.
+**Status:** 0.5.0 app, 0.6.0 VS Code extension, early. Needs an Apple silicon Mac with macOS 14 or newer, and Xcode's Swift 6 to build. There is no signed download yet.
 
 ## For agents
 
@@ -91,7 +91,7 @@ swift test
 scripts/install_app.sh                  # builds, installs and prepares text recognition
 scripts/build_app.sh                    # only makes build/Universal Viewer.app
 scripts/build_extension.sh              # makes build/universal-viewer.vsix
-scripts/test_extension.sh               # tests it in a temporary VS Code; also needs the Mac File Viewers extension, which is not public
+scripts/test_extension.sh               # tests it in a temporary VS Code
 uv run Tests/bench/retrieval.py         # the benchmark above
 .build/debug/uview FILE...              # prints each file's real type as JSON
 .build/debug/UniversalViewer --render FILE OUT.png   # draws one file for checking
